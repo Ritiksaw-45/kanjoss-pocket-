@@ -61,10 +61,9 @@ import type {
   WhatIfResponse,
 } from '../types';
 
-// Empty string means same-origin (/api/...), used behind the nginx reverse proxy in Docker.
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL !== undefined
-  ? import.meta.env.VITE_API_BASE_URL
-  : 'http://localhost:8000';
+// Empty string means same-origin (/api/...), which works with the Vite dev proxy,
+// FastAPI standalone serving, and the nginx reverse proxy in Docker.
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 export const TOKEN_KEY = 'kanjoos_access_token';
 
 export class ApiError extends Error {

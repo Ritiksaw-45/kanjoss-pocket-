@@ -38,7 +38,7 @@ describe('typed API service', () => {
     const result = await api.getWallet();
     expect(result.balance).toBe('2500.00');
     expect(fetch).toHaveBeenCalledWith(
-      'http://localhost:8000/api/wallet',
+      '/api/wallet',
       expect.objectContaining({
         method: 'GET',
         headers: expect.any(Headers),
@@ -58,7 +58,7 @@ describe('typed API service', () => {
       description: 'Lunch',
     });
     const [url, init] = vi.mocked(fetch).mock.calls[0];
-    expect(url).toBe('http://localhost:8000/api/transactions');
+    expect(url).toBe('/api/transactions');
     expect((init?.headers as Headers).get('Content-Type')).toBe('application/json');
     expect(JSON.parse(String(init?.body))).toMatchObject({ amount: '120.00', description: 'Lunch' });
   });

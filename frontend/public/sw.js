@@ -1,4 +1,4 @@
-const CACHE = 'kanjoos-pocket-ai-v1';
+const CACHE = 'kanjoos-pocket-ai-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

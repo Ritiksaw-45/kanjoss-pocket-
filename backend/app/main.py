@@ -109,6 +109,8 @@ if _FRONTEND_DIST.is_dir():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa_fallback(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
         candidate = (_FRONTEND_DIST / full_path).resolve()
         if full_path and candidate.is_file() and _FRONTEND_DIST.resolve() in candidate.parents:
             return FileResponse(str(candidate))

@@ -7,7 +7,7 @@ React 18 + TypeScript + Vite 5 + Tailwind CSS 3 frontend for KANJOOS POCKET AI (
 ```bash
 cd frontend
 npm install
-cp .env.example .env   # optional: set VITE_API_BASE_URL if backend is not on http://localhost:8000
+cp .env.example .env   # optional: set VITE_API_BASE_URL only if the API is on a different allowed origin
 npm run dev            # http://localhost:5173
 ```
 
