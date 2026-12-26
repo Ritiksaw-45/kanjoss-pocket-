@@ -59,6 +59,18 @@ import type {
   WalletHistoryResponse,
   WalletSummary,
   WhatIfResponse,
+  GameAccount,
+  ExpensePlanCheck,
+  GameAction,
+  GameHolding,
+  PortfolioExtended,
+  GameTrade,
+  WatchlistItem,
+  MarketSearchResult,
+  GameChatRequest,
+  GameChatResponse,
+  GameTranslateRequest,
+  GameTranslateResponse,
 } from '../types';
 
 // Empty string means same-origin (/api/...), which works with the Vite dev proxy,
@@ -351,6 +363,38 @@ export const api = {
   getQuizzes: () => request<{ quizzes: Quiz[] }>('/api/game/quizzes'),
   attemptQuiz: (body: { quiz_id: number | string; selected_index: number }) =>
     request<QuizAttemptResponse>('/api/game/quizzes/attempt', { method: 'POST', body }),
+
+  /* ---------------- Virtual Stock Trading ---------------- */
+  getGameAccount: () => request<GameAccount>('/api/game/account'),
+  initGameAccount: (body?: { force_reinit?: boolean }) =>
+    request<GameAccount>('/api/game/account/initialize', { method: 'POST', body: body ?? {} }),
+  expensePlanCheck: () => request<ExpensePlanCheck>('/api/game/expense-plan-check'),
+  getHoldings: () => request<GameHolding[]>('/api/game/holdings'),
+  getPortfolioExtended: () => request<PortfolioExtended>('/api/game/portfolio'),
+  buyStock: (body: { symbol: string; action: GameAction; quantity: string; idempotency_key?: string }) =>
+    request<PortfolioExtended>('/api/game/trade/buy', { method: 'POST', body }),
+  sellStock: (body: { symbol: string; action: GameAction; quantity: string; idempotency_key?: string }) =>
+    request<PortfolioExtended>('/api/game/trade/sell', { method: 'POST', body }),
+  getGameTrades: (limit = 50) =>
+    request<GameTrade[]>(`/api/game/trades${qs({ limit })}`),
+  getWatchlist: () => request<WatchlistItem[]>('/api/game/watchlist'),
+  addToWatchlist: (body: { symbol: string }) =>
+    request<WatchlistItem>('/api/game/watchlist', { method: 'POST', body }),
+  removeFromWatchlist: (symbol: string) =>
+    request<{ ok: boolean; symbol: string }>(`/api/game/watchlist/${symbol}`, { method: 'DELETE' }),
+  getMarketSymbols: () => request<MarketSearchResult[]>('/api/game/market/symbols'),
+  searchMarketSymbols: (q: string) =>
+    request<MarketSearchResult[]>(`/api/game/market/search${qs({ q })}`),
+  resetGame: (body: { confirm: boolean }) =>
+    request<PortfolioExtended>('/api/game/reset', { method: 'POST', body }),
+  gameChat: (body: GameChatRequest) =>
+    request<GameChatResponse>('/api/game/chat', { method: 'POST', body }),
+  gameTranslate: (body: GameTranslateRequest) =>
+    request<GameTranslateResponse>('/api/game/chat/translate', { method: 'POST', body }),
+  bumpExpensePlanVersion: () =>
+    request<{ expense_plan_version: number; is_virtual: boolean }>(
+      '/api/game/expense-plan/version/bump', { method: 'POST', body: {} },
+    ),
 
   /* ---------------- Mayura Assistant & Prism ---------------- */
   chat: (body: { message: string; language: LanguageCode; conversation_id?: number | string }) =>

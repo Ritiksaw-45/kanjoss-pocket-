@@ -361,6 +361,147 @@ class QuizAttemptRequest(BaseModel):
     selected_index: int = Field(ge=0, le=5)
 
 
+# ---------- Game (Virtual Stock Trading) ----------
+class GameAccountOut(BaseModel):
+    user_id: int
+    cash: Decimal
+    starting_balance: Decimal
+    remaining_money_at_init: Decimal
+    expense_plan_version: int
+    game_initialized: bool
+    initialized_at: datetime | None
+    last_plan_check: datetime | None
+    is_active: bool
+    available_after_commitments: Decimal | None = None
+
+
+class GameAccountInitRequest(BaseModel):
+    force_reinit: bool = False
+
+
+class GameHoldingOut(BaseModel):
+    id: int
+    symbol: str
+    quantity: Decimal
+    avg_price: Decimal
+    current_price: Decimal
+    invested: Decimal
+    current_value: Decimal
+    unrealized_pnl: Decimal
+    unrealized_pnl_pct: float
+
+
+class GameTradeCreate(BaseModel):
+    symbol: str = Field(min_length=1, max_length=20)
+    action: Literal["buy", "sell"]
+    quantity: Decimal
+    idempotency_key: str | None = Field(default=None, min_length=4, max_length=120)
+
+    @field_validator("quantity")
+    @classmethod
+    def check_quantity(cls, v: Decimal) -> Decimal:
+        return positive_money(v)
+
+
+class GameTradeOut(BaseModel):
+    id: int
+    reference: str
+    symbol: str
+    action: str
+    quantity: Decimal
+    price: Decimal
+    total: Decimal
+    executed_at: datetime
+
+
+class WatchlistAdd(BaseModel):
+    symbol: str = Field(min_length=1, max_length=20)
+
+
+class WatchlistOut(BaseModel):
+    id: int
+    symbol: str
+    added_at: datetime
+
+
+class PortfolioExtendedOut(BaseModel):
+    cash: Decimal
+    starting_balance: Decimal
+    total_value: Decimal
+    total_invested: Decimal
+    cash_available: Decimal
+    unrealized_pnl: Decimal
+    realized_pnl: Decimal
+    total_pnl: Decimal
+    total_pnl_pct: float
+    holdings: list[GameHoldingOut]
+    recent_trades: list[GameTradeOut]
+    is_virtual: bool = True
+
+
+class GameResetRequest(BaseModel):
+    confirm: bool = False
+
+
+class ExpensePlanCheckOut(BaseModel):
+    plan_changed: bool
+    current_available: Decimal
+    game_balance_at_init: Decimal
+    expense_plan_version: int
+    last_plan_version_seen: int
+    message: str | None = None
+
+
+class GameSnapshotOut(BaseModel):
+    snapshot_date: DateType
+    total_value: Decimal
+    cash: Decimal
+    invested: Decimal
+    unrealized_pnl: Decimal
+    realized_pnl: Decimal
+
+
+class MarketSearchResult(BaseModel):
+    symbol: str
+    name: str
+    exchange: str
+    currency: str = "INR"
+
+
+# ---------- Game Chatbot ----------
+class GameChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+    language: str = "en-IN"
+    conversation_id: int | None = None
+
+    @field_validator("language")
+    @classmethod
+    def check_language(cls, v: str) -> str:
+        if v not in allowed_languages():
+            raise ValueError(f"Unsupported language: {v}")
+        return v
+
+
+class GameChatResponse(BaseModel):
+    user_message: str
+    assistant_message: str
+    english_answer: str | None
+    language: str
+    detected_language: str
+    intent: str
+    translation: dict[str, Any]
+    generation_source: str
+    generation_error: dict[str, Any] | None
+    computed_facts: dict[str, Any] | None
+
+
+class GameTranslateRequest(BaseModel):
+    input: str = Field(min_length=1, max_length=1000)
+    source_language_code: str = "auto"
+    target_language_code: str = "en-IN"
+    mode: Literal["formal", "modern-colloquial", "classic-colloquial", "code-mixed"] | None = None
+
+
 # ---------- Settings ----------
 class SettingsUpdate(BaseModel):
     language: str | None = None

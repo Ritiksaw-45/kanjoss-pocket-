@@ -753,3 +753,131 @@ export interface DemoAccountsResponse {
   accounts: DemoAccount[];
   note?: string;
 }
+
+// ---- Virtual stock trading game (educational, no real money) ----
+export type GameAction = 'buy' | 'sell';
+
+export interface GameAccount {
+  user_id: number;
+  cash: Money;
+  starting_balance: Money;
+  remaining_money_at_init: Money;
+  expense_plan_version: number;
+  game_initialized: boolean;
+  initialized_at: string | null;
+  last_plan_check: string | null;
+  is_active: boolean;
+  available_after_commitments?: Money;
+}
+
+export interface GameAccountInitRequest {
+  force_reinit?: boolean;
+}
+
+export interface ExpensePlanCheck {
+  plan_changed: boolean;
+  current_available: Money;
+  game_balance_at_init: Money;
+  expense_plan_version: number;
+  last_plan_version_seen: number;
+  message: string | null;
+}
+
+export interface GameHolding {
+  id: number;
+  symbol: string;
+  quantity: Money;
+  avg_price: Money;
+  current_price: Money;
+  invested: Money;
+  current_value: Money;
+  unrealized_pnl: Money;
+  unrealized_pnl_pct: number;
+}
+
+export interface GameTrade {
+  id: number;
+  reference: string;
+  symbol: string;
+  action: GameAction;
+  quantity: Money;
+  price: Money;
+  total: Money;
+  executed_at: string;
+}
+
+export interface WatchlistItem {
+  id: number;
+  symbol: string;
+  added_at: string;
+}
+
+export interface GameSnapshot {
+  snapshot_date: string;
+  total_value: Money;
+  cash: Money;
+  invested: Money;
+  unrealized_pnl: Money;
+  realized_pnl: Money;
+}
+
+export interface PortfolioExtended {
+  cash: Money;
+  starting_balance: Money;
+  total_value: Money;
+  total_invested: Money;
+  cash_available: Money;
+  unrealized_pnl: Money;
+  realized_pnl: Money;
+  total_pnl: Money;
+  total_pnl_pct: number;
+  holdings: GameHolding[];
+  recent_trades: GameTrade[];
+  is_virtual: true;
+}
+
+export interface MarketSearchResult {
+  symbol: string;
+  name: string;
+  exchange: string;
+  currency: string;
+}
+
+export interface GameChatRequest {
+  message: string;
+  language: LanguageCode;
+  conversation_id?: number | null;
+}
+
+export interface GameChatResponse {
+  user_message: string;
+  assistant_message: string;
+  english_answer: string | null;
+  language: string;
+  detected_language: string;
+  intent: string;
+  translation: Record<string, unknown>;
+  generation_source: string;
+  generation_error: Record<string, unknown> | null;
+  computed_facts: Record<string, unknown> | null;
+}
+
+export interface GameTranslateRequest {
+  input: string;
+  source_language_code: string;
+  target_language_code: string;
+  mode?: string | null;
+}
+
+export interface GameTranslateResponse {
+  translated_text: string | null;
+  source_language_code: string;
+  target_language_code: string;
+  model: string | null;
+  error: Record<string, unknown> | null;
+  applied: boolean;
+}
+
+export interface GameResetRequest {
+  confirm: boolean;
+}

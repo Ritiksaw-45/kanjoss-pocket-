@@ -458,3 +458,108 @@ class PaymentAuditLog(Base):
     action: Mapped[str] = mapped_column(String(80), nullable=False)
     details_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+# ---------- Virtual stock trading game (educational simulation, no real money) ----------
+class GameAccount(Base):
+    """Per-user virtual investment account, initialized from remaining unplanned monthly money."""
+
+    __tablename__ = "game_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    cash: Mapped[object] = mapped_column(Money, default=0, nullable=False)
+    starting_balance: Mapped[object] = mapped_column(Money, default=0, nullable=False)
+    remaining_money_at_init: Mapped[object] = mapped_column(Money, default=0, nullable=False)
+    expense_plan_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    game_initialized: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    initialized_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_plan_check: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class GameHolding(Base):
+    """Normalized virtual stock holding for a user's simulated portfolio."""
+
+    __tablename__ = "game_holdings"
+    __table_args__ = (
+        Index("ix_game_holdings_user_symbol", "user_id", "symbol", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    symbol: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    quantity: Mapped[object] = mapped_column(Money, nullable=False)
+    avg_price: Mapped[object] = mapped_column(Money, nullable=False)
+    current_price: Mapped[object] = mapped_column(Money, nullable=False)
+    invested: Mapped[object] = mapped_column(Money, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class GameTrade(Base):
+    """Immutable simulated buy/sell trade audit record."""
+
+    __tablename__ = "game_trades"
+    __table_args__ = (
+        Index("ix_game_trades_user_created", "user_id", "executed_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    reference: Mapped[str] = mapped_column(String(40), nullable=False, unique=True, index=True)
+    symbol: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(8), nullable=False)  # buy | sell
+    quantity: Mapped[object] = mapped_column(Money, nullable=False)
+    price: Mapped[object] = mapped_column(Money, nullable=False)
+    total: Mapped[object] = mapped_column(Money, nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True, unique=True, index=True)
+    executed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class GameWatchlist(Base):
+    """User's watchlist of stock symbols."""
+
+    __tablename__ = "game_watchlist"
+    __table_args__ = (
+        Index("ix_game_watchlist_user_symbol", "user_id", "symbol", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    symbol: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class GamePortfolioSnapshot(Base):
+    """Periodic snapshot of portfolio value for history charts."""
+
+    __tablename__ = "game_portfolio_snapshots"
+    __table_args__ = (
+        Index("ix_game_snapshots_user_date", "user_id", "snapshot_date", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    snapshot_date: Mapped[date] = mapped_column(Date, nullable=False)
+    total_value: Mapped[object] = mapped_column(Money, nullable=False)
+    cash: Mapped[object] = mapped_column(Money, nullable=False)
+    invested: Mapped[object] = mapped_column(Money, nullable=False)
+    unrealized_pnl: Mapped[object] = mapped_column(Money, nullable=False)
+    realized_pnl: Mapped[object] = mapped_column(Money, nullable=False)
+
+
+class GameSettings(Base):
+    """Tracks expense plan version and game initialization state per user."""
+
+    __tablename__ = "game_settings"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    expense_plan_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_plan_version_seen: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    game_initialized: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    game_balance_initialized_from: Mapped[object] = mapped_column(Money, default=0, nullable=False)
+    last_reset_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)

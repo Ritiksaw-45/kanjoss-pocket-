@@ -24,7 +24,7 @@ def _decimal_safe_jsonable_encoder(obj, **kwargs):
 fastapi_routing.jsonable_encoder = _decimal_safe_jsonable_encoder
 
 from app.api import (
-    ai, auth, budgets, dashboard, learning, ml, payments, pocket_strength,
+    ai, auth, budgets, dashboard, game_trading, learning, ml, payments, pocket_strength,
     qr_payments, reports, savings, settings as settings_api, wallet,
 )
 from app.core.config import get_settings
@@ -77,7 +77,7 @@ app.add_middleware(
 for router in (
     auth.router, dashboard.router, wallet.router, budgets.router, payments.router,
     qr_payments.router, pocket_strength.router, savings.router, learning.router,
-    ai.router, ml.router, reports.router, settings_api.router,
+    game_trading.router, ai.router, ml.router, reports.router, settings_api.router,
 ):
     app.include_router(router)
 

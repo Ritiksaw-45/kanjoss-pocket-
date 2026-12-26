@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import ensure_owner, log_action
+from app.api.game_trading import _bump_expense_plan_version
 from app.core.rate_limit import rate_limit
 from app.core.security import get_current_user
 from app.database import get_db
@@ -56,6 +57,7 @@ def create_payment(payload: PaymentCreate, current_user: User = Depends(get_curr
     db.refresh(payment)
     log_action(db, current_user.id, "create_payment", "planned_payments", payment.id)
     evaluate_alerts(db, current_user.id)
+    _bump_expense_plan_version(db, current_user.id)
     return PaymentOut.model_validate(payment)
 
 
@@ -68,6 +70,7 @@ def update_payment(payment_id: int, payload: PaymentUpdate, current_user: User =
     db.commit()
     db.refresh(payment)
     log_action(db, current_user.id, "update_payment", "planned_payments", payment.id)
+    _bump_expense_plan_version(db, current_user.id)
     return PaymentOut.model_validate(payment)
 
 
@@ -78,6 +81,7 @@ def delete_payment(payment_id: int, current_user: User = Depends(get_current_use
     db.delete(payment)
     db.commit()
     log_action(db, current_user.id, "delete_payment", "planned_payments", payment_id)
+    _bump_expense_plan_version(db, current_user.id)
     return {"ok": True, "summary": payment_summary(db, current_user.id)}
 
 
@@ -129,6 +133,7 @@ def mark_paid(
         db.refresh(tx)
     log_action(db, current_user.id, "mark_paid", "planned_payments", payment.id,
                {"create_transaction": payload.create_transaction, "linked_transaction_id": payment.linked_transaction_id})
+    _bump_expense_plan_version(db, current_user.id)
     return {
         "payment": PaymentOut.model_validate(payment),
         "transaction_created": tx is not None,

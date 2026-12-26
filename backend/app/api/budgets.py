@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import ensure_owner, log_action
+from app.api.game_trading import _bump_expense_plan_version
 from app.core.rate_limit import rate_limit
 from app.core.security import get_current_user
 from app.database import get_db
@@ -78,6 +79,7 @@ def create_budget(payload: BudgetCreate, current_user: User = Depends(get_curren
     db.refresh(budget)
     log_action(db, uid, "create_budget", "budgets", budget.id)
     evaluate_alerts(db, uid)
+    _bump_expense_plan_version(db, uid)
     return BudgetOut.model_validate(budget_out(db, budget))
 
 
@@ -97,4 +99,5 @@ def update_budget(budget_id: int, payload: BudgetUpdate, current_user: User = De
     db.refresh(budget)
     log_action(db, current_user.id, "update_budget", "budgets", budget.id)
     evaluate_alerts(db, current_user.id)
+    _bump_expense_plan_version(db, current_user.id)
     return BudgetOut.model_validate(budget_out(db, budget))
