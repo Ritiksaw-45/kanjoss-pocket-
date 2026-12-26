@@ -1,0 +1,127 @@
+# Kanjoos Pocket AI
+
+An AI-powered personal money manager and financial literacy platform for students. It is a **tracking wallet** — it does not hold money, execute payments, place real trades, or provide investment advice.
+
+- **Frontend:** React 18 + TypeScript + Vite + Tailwind + React Router + Recharts + Lucide + React Hook Form + Zod
+- **Backend:** Python 3.11 + FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic + PostgreSQL (SQLite fallback)
+- **AI:** Real Sarvam Mayura (`mayura:v1`), Sarvam Prism (`sarvam-prism`) and Sarvam chat (`sarvam-105b`), server-side only
+- **Money:** All arithmetic uses `Decimal` with 2-decimal quantization; JSON transports amounts as `"1234.50"` strings so JavaScript never loses precision.
+
+## Quick start (local development)
+
+### 1. Configure environment
+
+```bash
+cp .env.example .env
+# Set AUTH_SECRET to a long random value.
+# Add SARVAM_API_KEY only on the server (never in frontend .env).
+```
+
+`SARVAM_API_KEY` is optional to boot the app. Without it, Mayura/Prism/chat return an explicit, labelled deterministic fallback with the API error code; with it, real Sarvam endpoints are called (see [docs/SARVAM_INTEGRATION.md](docs/SARVAM_INTEGRATION.md)).
+
+### 2. Backend
+
+```bash
+cd backend
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+alembic upgrade head
+uvicorn app.main:app --reload --port 8000
+```
+
+Interactive OpenAPI docs: `http://localhost:8000/docs`, health: `http://localhost:8000/health`.
+
+### 3. Frontend
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`. The Vite dev server proxies `/api` to `http://localhost:8000`.
+
+### 4. Try the fictional demo account
+
+Click **Explore demo** on the login screen (or `POST /api/auth/demo`).
+
+- Credentials: `demo@kanjoospocket.local` / `DemoStudent@2026`
+- All demo transactions, payments, goals, and notifications are fictional and labelled `SAMPLE`.
+- Demo data is isolated by `user_id` from real accounts and can be reset any time via **Settings → Reset demo** (`POST /api/demo/reset`).
+- Newly registered real users start with `0.00` — no random balances are ever assigned.
+
+### 5. Run the ML model from the command line
+
+From `backend/` (uses the same `kanjoos.db` as the running app, or an isolated temporary DB with `--fresh`):
+
+```bash
+python scripts/run_model.py                      # train + inspect + sample suggestions on demo data
+python scripts/run_model.py --fresh              # isolated temporary DB, never touches kanjoos.db
+python scripts/run_model.py --predict "Canteen lunch" --predict "Bus pass"
+python scripts/run_model.py --json               # full JSON responses
+python scripts/run_model.py --email you@example.com --password 'YourPassword'
+python scripts/run_model.py --no-train           # inspect existing artifact only
+python scripts/run_model.py --delete             # remove this account's trained artifact
+```
+
+Requires at least 12 recorded expenses for training; the 16 `SAMPLE` demo expenses exceed that threshold. With the API running, the same operations are `POST /api/ml/train`, `GET /api/ml/model`, `GET /api/ml/spending-clusters`, and `GET /api/ml/spending-trend` (authenticated with `POST /api/auth/demo` or `/api/auth/login`).
+
+## Docker Compose
+
+```bash
+docker compose up --build
+# Web: http://localhost:8080   API: http://localhost:8000
+# Optional PostgreSQL: docker compose --profile postgres up --build
+# Then set DATABASE_URL=postgresql+psycopg://kanjoos:change-me@db:5432/kanjoos
+```
+
+nginx serves the built React app and proxies `/api` to the FastAPI container. Set `AUTH_SECRET` and `SARVAM_API_KEY` in `.env` before deploying.
+
+## Features
+
+| Area | What it does |
+|---|---|
+| Dashboard sketch | Top row: E-Wallet, Monthly Budget, Remaining Money. Middle row: Pocket Strength + Spending Analytics. Bottom row: Invest & Learn + Mayura assistant. |
+| E-Wallet & Transactions | Tracked starting balance, income/expense ledger, search, category/date/type filters, sorting, edit/delete. |
+| Budgets | Monthly or weekly limits, optional per-category limits, current vs previous period comparison. |
+| Payment Planner | Planned one-time/weekly/monthly payments reserved from remaining money; `mark-paid` releases the reserve and creates **at most one** linked expense (guarded by status + `linked_transaction_id`). |
+| Remaining Money | Ordered calculation steps, daily/weekly allowance, warnings, and a non-persisting what-if simulator. |
+| Pocket Strength | Explainable 0–100 score from 5 documented dimensions; missing data gets a neutral 60 baseline. **Not a credit score.** See [docs/SCORING.md](docs/SCORING.md). |
+| Savings Goals | Goals, contributions, history, and hypothetical monthly-contribution simulation. |
+| Invest & Learn | Virtual ₹10,000 portfolio, monthly allowance game with Prism feedback, 8 chart lessons, 10 quizzes. Market data is historical/delayed and explicitly labelled `SAMPLE` when a live provider is unreachable. |
+| Mayura & Prism | Real multilingual assistant, 11 Mayura languages, direct translation, Prism classification with confidence threshold and confirmation requirement. |
+| ML Analytics | Per-user persisted `spending-model-v2` (21st table `ml_model_artifacts`, JSON-only): engineered features, silhouette-selected K-means clusters, OLS best-fit trend with R²/adjusted R², cross-validated description-based category suggestion that supplements Prism on outage, staleness detection, retrain/delete controls. Explicit sample-size requirements and limitations; never a forecast or verified category assignment. |
+| Notifications & Reports | In-app alerts (budget ≥85%, payments due within 7 days), optional SMTP email, monthly report, CSV/JSON export. |
+| Security | bcrypt password hashes, JWT bearer tokens, per-user isolation on every query, rate limiting, CORS allowlist, env-only secrets. |
+
+## Documentation
+
+- [docs/API_CONTRACT.md](docs/API_CONTRACT.md) — canonical JSON shapes (money as 2-decimal strings)
+- [docs/API.md](docs/API.md) — complete endpoint reference
+- [docs/SCORING.md](docs/SCORING.md) — Pocket Strength weights and formulas
+- [docs/SARVAM_INTEGRATION.md](docs/SARVAM_INTEGRATION.md) — verified Sarvam endpoints, models, and fallback behaviour
+- [AGENTS.md](AGENTS.md) — Sarvam AI agent development rules
+
+## Verification performed
+
+Executed on 2026-12-26 in the project directory:
+
+| Check | Command | Result |
+|---|---|---|
+| Database migration | `python -m alembic upgrade head` | 21 app tables + `alembic_version` created (two revisions) |
+| Backend test suite | `python -m pytest -q` | **28 passed** (auth/security, Decimal validation & string serialization, double-deduction guard, Mayura/Prism/chat mocked HTTP payloads, persisted ML model + classifier fallback, chart payloads, notification isolation/account deletion, learning/game, reports, demo reset) |
+| Frontend typecheck + build | `npm run build` | passed, 0 TypeScript errors and no chunk-size advisory (route-level lazy loading; initial JS 226 kB / 71 kB gzip, Recharts in a 444 kB async chunk) |
+| Frontend test suite | `npm test -- --run` | **7 test files, 20 tests passed** (money/utils, API client, auth, dashboard, transactions + structured Prism error, ML model card, responsive drawer) |
+| Live HTTP contract check | `uvicorn app.main:app` + Node `fetch` smoke across all frontend API paths | **81 assertions passed, 0 failed** |
+| Full end-to-end route flow | Live `uvicorn` + Node `fetch` exercising all 60 `/api` routes on a fresh real user and demo reset | **121 assertions passed, 0 failed** (including `mark-paid` 409 double-deduction guard, ML train/stale/delete/auto-retrain, Prism fallback, CSV/JSON export) |
+
+**Limitations:**
+- No `SARVAM_API_KEY` was available in the environment, so live Mayura/Prism/chat calls could not be verified end-to-end. The HTTP integration is verified with mocked responses asserting exact URLs, headers, model IDs, and payloads. Set `SARVAM_API_KEY` and call `/api/ai/translate`, `/api/ai/prism/classify`, and `/api/ai/chat` to verify live responses.
+- Docker is not installed on the development machine, so `docker compose up --build` was not executed; the Dockerfiles and Compose configuration are provided but unverified locally.
+
+## Safety & disclaimers
+
+- This app tracks a personal wallet; it is **not** a bank, payment processor, or broker.
+- Game portfolio, chart lessons, and market samples are educational simulations using historical/delayed data — never real trade recommendations.
+- Pocket Strength is a habit mirror based on user-entered data, not a credit score or financial judgement.

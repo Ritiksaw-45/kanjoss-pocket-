@@ -1,0 +1,601 @@
+export type Money = string;
+
+export type LanguageCode =
+  | 'en-IN'
+  | 'hi-IN'
+  | 'mr-IN'
+  | 'bn-IN'
+  | 'ta-IN'
+  | 'te-IN'
+  | 'gu-IN'
+  | 'kn-IN'
+  | 'ml-IN'
+  | 'pa-IN'
+  | 'od-IN';
+
+export type TransactionType = 'income' | 'expense';
+export type TransactionSort = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
+export type PaymentStatus = 'planned' | 'paid';
+export type PaymentFrequency = 'one_time' | 'weekly' | 'monthly';
+export type Difficulty = 'beginner' | 'intermediate' | 'advanced';
+export type ScenarioDecision = 'pay' | 'skip' | 'reduce';
+export type PrismKind = 'expense_category' | 'budget_status' | 'game_outcome' | 'intent';
+
+export interface User {
+  id: number | string;
+  name: string;
+  email: string;
+  is_demo: boolean;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: User;
+}
+
+export interface OkResponse {
+  ok: boolean;
+  message?: string;
+}
+
+export interface DemoResetResponse extends OkResponse {
+  user: User;
+  message: string;
+}
+
+export interface Transaction {
+  id: number;
+  amount: Money;
+  type: TransactionType;
+  category: string;
+  date: string;
+  description: string;
+  payment_method: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TransactionInput {
+  amount: Money;
+  type: TransactionType;
+  category: string;
+  date?: string;
+  description: string;
+  payment_method?: string;
+  notes?: string;
+}
+
+export interface WalletHistoryResponse {
+  items: Transaction[];
+  total: number;
+  summary: { income: Money; expense: Money };
+}
+
+export interface WalletSummary {
+  starting_balance: Money;
+  total_income: Money;
+  total_expenses: Money;
+  balance: Money;
+  transaction_count?: number;
+  currency?: string;
+  recent_transactions?: Transaction[];
+}
+
+export interface CategoryBudget {
+  category: string;
+  limit: Money;
+  spent: Money;
+  remaining: Money;
+}
+
+export interface Budget {
+  id: number;
+  period: 'monthly' | 'weekly';
+  period_start: string;
+  period_end: string;
+  limit: Money;
+  spent: Money;
+  remaining: Money;
+  utilization_pct: number;
+  configured: boolean;
+  by_category: CategoryBudget[];
+}
+
+export interface BudgetsResponse {
+  budgets: Budget[];
+  active: Budget | null;
+  previous: Budget | null;
+  comparison: { current_spent: Money; previous_spent: Money; change_pct: number };
+}
+
+export interface BudgetInput {
+  period: 'monthly' | 'weekly';
+  period_start: string;
+  total_limit: Money;
+  category_limits?: Record<string, Money>;
+}
+
+export interface Payment {
+  id: number;
+  title: string;
+  amount: Money;
+  category: string;
+  due_date: string;
+  frequency: PaymentFrequency;
+  description: string | null;
+  status: PaymentStatus;
+  paid_at: string | null;
+  linked_transaction_id: number | null;
+  created_at: string;
+}
+
+export interface PaymentInput {
+  title: string;
+  amount: Money;
+  category: string;
+  due_date: string;
+  frequency?: PaymentFrequency;
+  description?: string;
+}
+
+export interface PaymentsResponse {
+  items: Payment[];
+  summary: {
+    unpaid_total: Money;
+    paid_total: Money;
+    due_soon_total: Money;
+    count_unpaid: number;
+    count_paid: number;
+    committed_reserve: Money;
+  };
+}
+
+export interface MarkPaidResponse {
+  payment: Payment;
+  transaction_created: boolean;
+  transaction: Transaction | null;
+  reserve_released: Money;
+}
+
+export interface PocketStrengthDimension {
+  key: string;
+  label: string;
+  score: number;
+  weight: number;
+  explanation: string;
+}
+
+export interface PocketStrength {
+  score: number;
+  grade: string;
+  dimensions: PocketStrengthDimension[];
+  insights: string[];
+  updated_at?: string;
+  metrics?: Record<string, string | number | boolean | null>;
+}
+
+export interface PocketStrengthBreakdown extends PocketStrength {
+  weights_documented: string | Record<string, number> | string[];
+  history: Array<{ date: string; score: number }>;
+}
+
+export interface CalculationStep {
+  label: string;
+  value: Money;
+}
+
+export interface RemainingMoney {
+  wallet_balance: Money;
+  unpaid_planned_payments: Money;
+  reserved_for_payments: Money;
+  remaining_budget: Money;
+  available_after_commitments: Money;
+  days_left: number;
+  daily_allowance: Money;
+  weekly_allowance: Money;
+  warnings: string[];
+  calculation_steps: CalculationStep[];
+}
+
+export interface WhatIfResponse {
+  baseline: RemainingMoney;
+  scenario: RemainingMoney;
+  difference: {
+    wallet_balance_delta: Money;
+    budget_remaining_delta: Money;
+    daily_allowance_delta: Money;
+  };
+  is_hypothetical: true;
+}
+
+export interface CategorySpend {
+  category: string;
+  amount: Money;
+  pct: number;
+}
+
+export interface MonthlyFlow {
+  month: string;
+  income: Money;
+  expenses: Money;
+}
+
+export interface SpendingAnalytics {
+  by_category: CategorySpend[];
+  monthly: MonthlyFlow[];
+  transaction_count: number;
+}
+
+export interface MarketSample {
+  symbol: string;
+  change_pct: number;
+  is_sample: boolean;
+  delayed: boolean;
+  data_source: string;
+}
+
+export interface InvestLearnSummary {
+  virtual_balance: Money;
+  learning_progress_pct: number;
+  completed_lessons: number;
+  total_lessons: number;
+  quiz_average: number;
+  market_sample: MarketSample;
+}
+
+export interface Notification {
+  id: number;
+  title: string;
+  message: string;
+  type?: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface DashboardResponse {
+  wallet: WalletSummary;
+  budget: Budget;
+  remaining_money: RemainingMoney;
+  pocket_strength: PocketStrength;
+  spending_analytics: SpendingAnalytics;
+  invest_learn: InvestLearnSummary;
+  notifications: Notification[];
+}
+
+export interface ClusterPoint {
+  amount: Money;
+  gap_days: number | null;
+  cluster: number | string;
+  category?: string;
+  description: string;
+  date: string;
+}
+
+export interface MLModelMetrics {
+  clusters_selected?: number;
+  silhouette_score?: number;
+  trend_r2?: number | null;
+  trend_adjusted_r2?: number | null;
+  trend_direction?: string;
+  category_accuracy?: number | null;
+  category_model_available?: boolean;
+}
+
+export interface MLModelInfo {
+  status: 'ready' | 'not_trained' | 'insufficient_data';
+  model_version: string;
+  trained_at: string | null;
+  training_hash: string | null;
+  sample_size: number;
+  current_expense_count?: number;
+  minimum_required: number;
+  stale: boolean;
+  needs_retraining: boolean;
+  metrics: MLModelMetrics;
+  category_model?: {
+    available: boolean;
+    reason?: string;
+    sample_size?: number;
+    cross_val_accuracy?: number;
+    cv_folds?: number;
+    classes?: string[];
+    limitations?: string;
+  };
+  features_used: string[];
+  preprocessing?: string;
+  explanation?: string;
+  limitations: string;
+}
+
+export interface SpendingClusters {
+  status: 'ready' | 'insufficient_data';
+  sample_size: number;
+  clusters: Array<{
+    id?: number;
+    label: string;
+    count: number;
+    avg_amount: Money;
+    dominant_recorded_category?: string;
+    features: Record<string, number | string> | string[];
+  }>;
+  points: ClusterPoint[];
+  silhouette_score: number | null;
+  model_version?: string;
+  trained_at?: string | null;
+  stale?: boolean;
+  needs_retraining?: boolean;
+  explanation: string;
+  limitations: string;
+}
+
+export interface SpendingTrend {
+  status: 'ready' | 'insufficient_data';
+  points: Array<{ date: string; spent: Money; best_fit?: Money }>;
+  slope: number | null;
+  direction: string;
+  r2: number | null;
+  adjusted_r2?: number | null;
+  residual_std_error?: number;
+  model_version?: string;
+  trained_at?: string | null;
+  stale?: boolean;
+  needs_retraining?: boolean;
+  explanation: string;
+  limitations: string;
+}
+
+export interface SavingsProgress {
+  total_target?: Money;
+  total_saved?: Money;
+  progress_pct?: number;
+  goals?: Goal[];
+  [key: string]: unknown;
+}
+
+export interface DashboardAnalyticsResponse {
+  spending_analytics: SpendingAnalytics;
+  monthly_comparison: MonthlyFlow[];
+  pocket_strength: PocketStrength;
+  clusters: SpendingClusters;
+  trend: SpendingTrend;
+  savings_progress: SavingsProgress;
+}
+
+export interface Goal {
+  id: number;
+  name: string;
+  target_amount: Money;
+  current_saved: Money;
+  target_date: string | null;
+  description: string | null;
+  progress_pct: number;
+  remaining_amount: Money;
+  created_at: string;
+}
+
+export interface SavingsGoalsResponse {
+  items: Goal[];
+  total_target: Money;
+  total_saved: Money;
+}
+
+export interface GoalInput {
+  name: string;
+  target_amount: Money;
+  current_saved?: Money;
+  target_date?: string;
+  description?: string;
+}
+
+export interface Contribution {
+  id: number;
+  goal_id?: number;
+  amount: Money;
+  note?: string | null;
+  created_at: string;
+}
+
+export interface GoalSimulation {
+  is_hypothetical: true;
+  projected_amount: Money;
+  progress_pct: number;
+  months_to_target: number | null;
+}
+
+export interface MarketPoint {
+  date: string;
+  open: Money | number;
+  high: Money | number;
+  low: Money | number;
+  close: Money | number;
+  volume: number;
+}
+
+export interface MarketData {
+  symbol: string;
+  name: string;
+  currency: string;
+  data_source: string;
+  last_updated: string;
+  delayed: true;
+  is_sample: boolean;
+  points: MarketPoint[];
+  change_pct: number;
+  high: Money | number;
+  low: Money | number;
+  avg_volume: number;
+  explanation: string;
+}
+
+export interface Holding {
+  symbol: string;
+  quantity: number;
+  avg_price: Money | number;
+  current_price: Money | number;
+  value: Money | number;
+}
+
+export interface Portfolio {
+  cash: Money | number;
+  virtual_balance: Money | number;
+  holdings: Holding[];
+  total_value: Money | number;
+  total_invested: Money | number;
+  pnl: Money | number;
+  is_virtual: true;
+}
+
+export interface GameScenario {
+  id: number | string;
+  title: string;
+  category: string;
+  amount: Money | number;
+  essential: boolean;
+  description: string;
+}
+
+export interface GameDecision {
+  scenario_id?: number | string;
+  decision?: ScenarioDecision;
+  custom_amount?: Money | number;
+  [key: string]: unknown;
+}
+
+export interface GameSession {
+  id: number | string;
+  difficulty: Difficulty;
+  starting_allowance: Money | number;
+  remaining_balance: Money | number;
+  spent: Money | number;
+  scenarios: GameScenario[];
+  decisions: GameDecision[];
+  status: 'active' | 'completed';
+  created_at: string;
+}
+
+export interface ScenarioFeedback {
+  classification: string;
+  probabilities?: Record<string, number>;
+  educational_message: string;
+  source?: string;
+}
+
+export interface ScenarioResponse {
+  session: GameSession;
+  feedback: ScenarioFeedback;
+}
+
+export interface Lesson {
+  id: number | string;
+  title: string;
+  topic: string;
+  summary: string;
+  content: string;
+  chart_points: Array<{ date: string; close: Money | number }>;
+  caution: string;
+}
+
+export interface Quiz {
+  id: number | string;
+  question: string;
+  options: string[];
+  topic: string;
+}
+
+export interface QuizAttemptResponse {
+  correct: boolean;
+  correct_index: number;
+  explanation: string;
+  progress_pct: number;
+}
+
+/** Structured error returned by Sarvam fallbacks (never a secret or raw response body). */
+export interface ApiErrorInfo {
+  code: string;
+  message: string;
+}
+
+export type ApiError = ApiErrorInfo | string | null | undefined;
+
+export interface ChatTranslation {
+  applied: boolean;
+  direction?: string | null;
+  model?: string | null;
+  error?: ApiError;
+  incoming?: { applied: boolean; direction: string | null; model: string | null; error: ApiError };
+  outgoing?: { applied: boolean; direction: string | null; model: string | null; error: ApiError };
+}
+
+export interface ChatMessage {
+  id?: number | string;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at?: string;
+}
+
+export interface ChatResponse {
+  conversation_id: number | string;
+  user_message: string;
+  assistant_message: string;
+  language: LanguageCode;
+  source_language: LanguageCode | string;
+  detected_language: LanguageCode | string;
+  intent: string;
+  translation: ChatTranslation;
+  computed_facts: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface Conversation {
+  id: number | string;
+  title: string;
+  created_at: string;
+}
+
+export interface ConversationDetail {
+  id: number | string;
+  messages: ChatMessage[];
+}
+
+export interface TranslateResponse {
+  translated_text: string;
+  source_language_code: string;
+  target_language_code: string;
+  model: string;
+  error?: ApiError;
+}
+
+export interface PrismResponse {
+  kind: PrismKind;
+  predicted: string;
+  probabilities: Record<string, number>;
+  confidence: number;
+  requires_confirmation: boolean;
+  source: 'sarvam-prism' | 'user_trained_classifier' | 'deterministic_fallback';
+  error?: ApiError;
+}
+
+export interface Settings {
+  language: LanguageCode;
+  email_notifications: boolean;
+  payment_reminders: boolean;
+  budget_alerts: boolean;
+  monthly_summary: boolean;
+  starting_balance: Money;
+}
+
+export interface MonthlyReport {
+  month: string;
+  income: Money;
+  expenses: Money;
+  net: Money;
+  budget_limit: Money;
+  utilization_pct: number;
+  category_breakdown: CategorySpend[];
+  payment_summary: Record<string, Money | number>;
+  goal_progress: SavingsProgress;
+  insights: string[];
+}

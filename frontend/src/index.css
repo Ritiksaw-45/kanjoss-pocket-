@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --bg: #101426;
+  --surface: #191f38;
+  --card: #202743;
+  --primary: #ff8737;
+  --primary-soft: #ffaa63;
+  --text: #f6f7fb;
+  --muted: #a5aec5;
+  --success: #20b879;
+  --warning: #f4b544;
+  --error: #e76c6c;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(255, 135, 55, 0.35);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #101426;
+}
+::-webkit-scrollbar-thumb {
+  background: #333d63;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #46537e;
+}
+
+@layer components {
+  .input-base {
+    @apply w-full rounded-xl border border-white/10 bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/60 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .section-title {
+    @apply text-lg font-semibold tracking-tight text-ink;
+  }
+  .muted-text {
+    @apply text-sm text-muted;
+  }
+}
+
+/* Recharts tooltip surface */
+.recharts-default-tooltip {
+  background-color: #191f38 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 10px !important;
+  color: #f6f7fb !important;
+}
+.recharts-tooltip-item {
+  color: #f6f7fb !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
