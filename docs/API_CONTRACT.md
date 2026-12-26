@@ -105,6 +105,21 @@ QR payload scheme: `kanjoos-pocket-ai://v1/pay?token=<opaque>` (24-hour TTL, no 
 `GET /api/game/quizzes` → `{quizzes:[{id, question, options:[str], topic}]}` (no `correct_index` leaked)
 `POST /api/game/quizzes/attempt` `{quiz_id, selected_index}` → `{correct, correct_index, explanation, progress_pct}`
 
+### Virtual stock market game (6 `game_*` tables; never touches real wallet)
+`GET /api/game/account` → `{user_id, cash, starting_balance, remaining_money_at_init, expense_plan_version, game_initialized, initialized_at, last_plan_check, is_active}` (initializes once on first call from `remaining_money(...).available_after_commitments`)
+`GET /api/game/expense-plan-check` → `{plan_changed, current_available, game_balance_at_init, expense_plan_version, last_plan_version_seen, message}` (never auto-resets)
+`POST /api/game/expense-plan/ack` → `{expense_plan_version, game_reset:false, is_virtual:true}`
+`GET /api/game/market/symbols` and `GET /api/game/market/search?q=` → `[{symbol, name, exchange:"NSE"|"BSE", currency:"INR"}]`
+`GET /api/game/market/quotes?symbols=TCS,RELIANCE` → `[{symbol, name, exchange, currency, price, previous_close, change, change_pct, as_of, delayed:true, is_sample, data_source, data_error}]` (never fabricated live prices)
+`POST /api/game/trade/buy` and `POST /api/game/trade/sell` `{symbol, action:"buy"|"sell", quantity, idempotency_key?}` → `PortfolioExtended` (duplicate idempotency key → 409; no live prices → 402)
+`GET /api/game/portfolio/extended` → `PortfolioExtended = {cash, starting_balance, total_value, total_invested, cash_available, unrealized_pnl, realized_pnl, total_pnl, total_pnl_pct, holdings:[GameHoldingOut], recent_trades:[GameTradeOut], is_virtual:true}`
+`GameHoldingOut = {id, symbol, quantity, avg_price, current_price, invested, current_value, unrealized_pnl, unrealized_pnl_pct, price_date, price_is_sample, price_error}`
+`GameTradeOut = {id, reference, symbol, action, quantity, price, total, realized_pnl, executed_at}`
+`GET /api/game/holdings` → `[GameHoldingOut]`; `GET /api/game/trades?limit=` → `[GameTradeOut]`; `GET /api/game/watchlist`, `POST /api/game/watchlist` `{symbol}`, `DELETE /api/game/watchlist/{symbol}`
+`POST /api/game/reset` `{confirm:true}` → `PortfolioExtended` (`confirm:false` → 400); `POST /api/game/expense-plan/version/bump` → `{expense_plan_version, is_virtual:true}`
+`POST /api/game/chat` `{message, language:"en-IN", conversation_id?}` → `{user_message, assistant_message, english_answer, language, detected_language, intent, translation, generation_source, generation_error, computed_facts, decision_tree}` (educational-only guardrail; never executes trades)
+`POST /api/game/chat/translate` `{input, source_language_code?, target_language_code?, mode?}` → `{translated_text, source_language_code, target_language_code, model, error, applied}`
+
 ## Mayura Assistant & Prism
 `POST /api/ai/chat` `{message, language:"en-IN", conversation_id?}` →
 `{conversation_id, user_message, assistant_message, language, source_language, detected_language, intent, translation:{applied, direction, model, error}, computed_facts:{}, created_at}`

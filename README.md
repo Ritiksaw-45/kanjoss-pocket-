@@ -17,7 +17,7 @@ cp .env.example .env
 # Add SARVAM_API_KEY only on the server (never in frontend .env).
 ```
 
-`SARVAM_API_KEY` is optional to boot the app. Without it, Mayura/Prism/chat return an explicit, labelled deterministic fallback with the API error code; with it, real Sarvam endpoints are called (see [docs/SARVAM_INTEGRATION.md](docs/SARVAM_INTEGRATION.md)).
+`SARVAM_API_KEY` is optional to boot the app. Set it in the project-root `.env` (gitignored, server-side only) and restart `uvicorn` so `get_settings()` loads it; `GET /health` then reports `sarvam_configured: true`. Without it, Mayura/Prism/chat return an explicit, labelled deterministic fallback with the API error code; with it, real Sarvam endpoints are called (see [docs/SARVAM_INTEGRATION.md](docs/SARVAM_INTEGRATION.md)). Never put the key in `frontend/.env` or any client bundle.
 
 ### 2. Backend
 
@@ -40,7 +40,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. The Vite dev server proxies `/api` to `http://localhost:8000`.
+Open `http://localhost:5173`. The Vite dev server proxies `/api` to `http://127.0.0.1:8000` by default; if your backend runs on another port, set `VITE_API_PROXY_TARGET=http://127.0.0.1:<port>` in `frontend/.env.local` (gitignored) and restart Vite. Alternatively, build the frontend (`npm run build`, copy `frontend/dist` to `frontend_dist/`) and open `http://localhost:8000` directly — FastAPI serves the built app and `/api` same-origin.
 
 ### 4. Try the fictional demo account
 
@@ -92,8 +92,8 @@ nginx serves the built React app and proxies `/api` to the FastAPI container. Se
 | Remaining Money | Ordered calculation steps, daily/weekly allowance, warnings, and a non-persisting what-if simulator. |
 | Pocket Strength | Explainable 0–100 score from 5 documented dimensions; missing data gets a neutral 60 baseline. **Not a credit score.** See [docs/SCORING.md](docs/SCORING.md). |
 | Savings Goals | Goals, contributions, history, and hypothetical monthly-contribution simulation. |
-| Invest & Learn | Virtual ₹10,000 portfolio, monthly allowance game with Prism feedback, 8 chart lessons, 10 quizzes. Market data is historical/delayed and explicitly labelled `SAMPLE` when a live provider is unreachable. |
-| Mayura & Prism | Real multilingual assistant, 11 Mayura languages, direct translation, Prism classification with confidence threshold and confirmation requirement. |
+| Invest & Learn | Virtual stock market game with balance initialized once from `remaining_money(...)["available_after_commitments"]`, persisted across sessions and never backed by real funds. Monthly expense-plan version changes offer **Reset Game** (two-step confirm, permanent-loss warning) or **Keep Existing Game** without auto-resetting. NSE/BSE symbol search, delayed/historical Yahoo prices with `as_of` timestamps (never fabricated live prices; `is_sample`/`data_error` labelled), simulated buy/partial sell with weighted average cost, realized/unrealized P&L, idempotency keys, trade audit history, watchlist, daily snapshots, progressive lessons/quizzes with "patterns do not guarantee future prices" warnings, and a game-only Sarvam tutor. Extended state lives in 6 separate `game_*` tables; `/api/game/portfolio/extended` serves the new shape while legacy `/api/game/portfolio` stays available. |
+| Mayura & Prism | Real multilingual assistant and game tutor (`mayura:v1`, `sarvam-prism`, `sarvam-105b`), 11 Mayura languages, direct translation, Prism classification with calibrated probabilities and confirmation threshold, plus an educational-only advice guardrail in the game chat. Server-side key only. |
 | ML Analytics | Per-user persisted `spending-model-v2` (21st table `ml_model_artifacts`, JSON-only): engineered features, silhouette-selected K-means clusters, OLS best-fit trend with R²/adjusted R², cross-validated description-based category suggestion that supplements Prism on outage, staleness detection, retrain/delete controls. Explicit sample-size requirements and limitations; never a forecast or verified category assignment. |
 | Notifications & Reports | In-app alerts (budget ≥85%, payments due within 7 days), optional SMTP email, monthly report, CSV/JSON export. |
 | Security | bcrypt password hashes, JWT bearer tokens, per-user isolation on every query, rate limiting, CORS allowlist, env-only secrets. |
@@ -115,17 +115,19 @@ Executed on 2026-12-26 in the project directory:
 
 | Check | Command | Result |
 |---|---|---|
-| Database migration | `python -m alembic upgrade head` | 29 app tables (28 PRD + persisted ML artifact) + `alembic_version` created across four revisions |
-| Backend test suite | `python -m pytest -q` | **35 passed** (auth/security, Decimal validation & string serialization, double-deduction guard, Mayura/Prism/chat mocked HTTP payloads, persisted ML model + classifier fallback, chart payloads, notification isolation/account deletion, learning/game, reports, demo reset, QR expiry/revocation, atomic confirm, idempotency, user isolation, provider webhook guard) |
+| Database migration | `python -m alembic upgrade head` | 35 app tables (28 PRD + persisted ML artifact + 6 `game_*` tables) + `alembic_version` across six revisions; fresh `upgrade head → downgrade base → upgrade head` verified |
+| Backend test suite | `python -m pytest -q` | **38 passed** (auth/security, Decimal validation & string serialization, double-deduction guard, Mayura/Prism/chat mocked HTTP payloads, persisted ML model + classifier fallback, chart payloads, notification isolation/account deletion, learning/game, reports, demo reset, QR expiry/revocation, atomic confirm, idempotency, user isolation, provider webhook guard, extended portfolio route, plan-version bump persistence, game reset without duplicate account, demo reset clearing game tables) |
 | Frontend typecheck + build | `npm run build` | passed, 0 TypeScript errors (route-level lazy loading; camera scanner `html5-qrcode` in a 352 kB async chunk) |
 | Frontend test suite | `npm test -- --run` | **10 test files, 28 tests passed** (money/utils, API client, auth, dashboard, transactions + structured Prism error, ML model card, responsive drawer, My QR, Scan & Pay explicit confirmation, payment history/receipt) |
 | QR payment walkthrough | `python scripts/demo_walkthrough.py` against live `uvicorn` | **29 HTTP assertions passed, 0 failed** (₹500 A→B: `5000.00→4500.00`, `2000.00→2500.00`, duplicate confirm 409, linked wallet/dashboard recalculation, webhook 503, demo reset) |
-| Full end-to-end route flow | Live `uvicorn` + Node `fetch` exercising all 75 `/api` operations on a fresh real user and fictional demo accounts | **174 assertions passed, 0 failed** (including `mark-paid` 409 double-deduction guard, ML train/stale/delete/auto-retrain, Prism fallback, CSV/JSON export, QR request/accept, atomic confirm, receipt/history, provider guard) |
+| Full end-to-end route flow | Live `uvicorn` + Node `fetch` exercising all 94 `/api` operations (75 legacy + 19 game routes) on a fresh real user and fictional demo accounts | **174 assertions passed, 0 failed** (including `mark-paid` 409 double-deduction guard, ML train/stale/delete/auto-retrain, Prism classification, CSV/JSON export, QR request/accept, atomic confirm, receipt/history, provider guard) |
+| Live game & Sarvam verification | Live `uvicorn` with `SARVAM_API_KEY` loaded from `.env` | **22/22 checks passed**: 7 real delayed quotes with `as_of`, 22-point TCS chart, English `sarvam-105b` chat + `sarvam-prism` intent (`concept_explanation`, 0.9617), Hindi `mayura:v1` both directions, Prism advice guardrail blocked (0.9662), simulated buy/sell with `realized_pnl`, 6 concurrent account/plan-check requests all 200 |
+| 13 acceptance scenarios | Live `uvicorn` + `verify_13_scenarios.py` | **13/13 passed**: server-side key only, NSE/BSE search, delayed quotes/chart, one-time virtual init & persistence, plan-version detection, Keep Existing Game ack, two-step Reset Game, idempotent buy & cash guard, partial sell & weighted avg cost, trade audit & isolation, watchlist, P&L/lessons/warnings, game-only Mayura+Prism tutor with guardrail & no trades |
 
 **Limitations:**
-- No `SARVAM_API_KEY` was available in the environment, so live Mayura/Prism/chat calls could not be verified end-to-end. The HTTP integration is verified with mocked responses asserting exact URLs, headers, model IDs, and payloads. Set `SARVAM_API_KEY` and call `/api/ai/translate`, `/api/ai/prism/classify`, and `/api/ai/chat` to verify live responses.
 - Docker is not installed on the development machine, so `docker compose up --build` was not executed; the Dockerfiles and Compose configuration are provided but unverified locally.
 - Live UPI/provider settlement is disabled (`LIVE_PAYMENT_PROVIDER_ENABLED` false) and the signed webhook guard is tested in the disabled state only; all QR transfers are explicitly `SIMULATED`.
+- Market quotes use delayed/historical closes (latest available trading day) and are explicitly labelled with `as_of`, `delayed: true`, `is_sample`, and `data_error`; there are no real-time tick prices or broker execution.
 
 ## Safety & disclaimers
 

@@ -1,4 +1,4 @@
-import { useState, type FormEvent, useEffect, useCallback } from 'react';
+import { useState, type FormEvent, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
@@ -15,31 +15,37 @@ import {
   LayoutDashboard,
   Play,
   Plus,
+  RotateCcw,
   Search,
+  Send,
   Star,
   Target,
   TrendingDown,
+  TrendingUp,
   Wallet,
   X,
   XCircle,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useToast } from '../contexts/ToastContext';
-import { useAsync } from '../hooks/useAsync';
+import { useAsync, type AsyncState } from '../hooks/useAsync';
 import type {
   GameAccount,
   GameAction,
+  GameChatResponse,
   GameHolding,
   GameTrade,
+  LanguageCode,
   Lesson,
   MarketData,
+  MarketQuote,
   MarketSearchResult,
   PortfolioExtended,
   Quiz,
   QuizAttemptResponse,
   WatchlistItem,
 } from '../types';
-import { MARKET_SYMBOLS } from '../utils/constants';
+import { LANGUAGES } from '../utils/constants';
 import { errorMessage, formatDateTime, formatINR, percent } from '../utils/money';
 import { Badge, EmptyState, ErrorState, LoadingSpinner } from '../components/Feedback';
 import { Card } from '../components/Card';
@@ -72,6 +78,9 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof BarChart3 }> = [
   { id: 'chat', label: 'AI Assistant', icon: Bot },
 ];
 
+const RANGES = ['1mo', '3mo', '6mo', '1y', '2y'] as const;
+type RangeKey = (typeof RANGES)[number];
+
 const tradeSchema = z.object({
   symbol: z.string().min(1, 'Choose a symbol'),
   action: z.enum(['buy', 'sell']),
@@ -79,6 +88,18 @@ const tradeSchema = z.object({
 });
 
 type TradeValues = z.infer<typeof tradeSchema>;
+
+const CHAT_SUGGESTIONS = [
+  'What is a stock?',
+  'How does the virtual trading game work?',
+  'Summarize my virtual portfolio.',
+  'Why is the market data delayed?',
+  'What is diversification?',
+];
+
+function priceOf(quote: MarketQuote | undefined): string | null {
+  return quote?.price != null ? String(quote.price) : null;
+}
 
 export function InvestLearnPage() {
   const [params, setParams] = useSearchParams();
@@ -88,86 +109,103 @@ export function InvestLearnPage() {
 
   const { showToast } = useToast();
 
-  // ---- Account initialization & expense-plan check ----
+  // ---- All data hooks are unconditionally called at the top level ----
   const accountState = useAsync<GameAccount>(() => api.getGameAccount(), []);
-  const planCheckState = useAsync<{ plan_changed: boolean; message: string | null }>(() => api.expensePlanCheck(), []);
-
-  const initAccount = async (force = false) => {
-    try {
-      await api.initGameAccount({ force_reinit: force });
-      accountState.reload();
-      planCheckState.reload();
-      showToast('Virtual game account initialized.', 'success');
-    } catch (err) {
-      showToast(errorMessage(err), 'error');
-    }
-  };
-
-  useEffect(() => {
-    if (!accountState.data && !accountState.loading) {
-      initAccount();
-    }
-  }, []);
-
-  const planChanged = planCheckState.data?.plan_changed ?? false;
-  const planMessage = planCheckState.data?.message ?? null;
-  const [showPlanDialog, setShowPlanDialog] = useState(false);
-  const [planDialogConfirming, setPlanDialogConfirming] = useState(false);
-
-  const handlePlanReset = async () => {
-    setPlanDialogConfirming(true);
-    try {
-      await api.initGameAccount({ force_reinit: true });
-      setShowPlanDialog(false);
-      setPlanDialogConfirming(false);
-      accountState.reload();
-      planCheckState.reload();
-      showToast('Virtual game account reset with new available amount.', 'success');
-    } catch (err) {
-      setPlanDialogConfirming(false);
-      showToast(errorMessage(err), 'error');
-    }
-  };
-
-  // ---- Portfolio data ----
+  const planCheckState = useAsync(() => api.expensePlanCheck(), []);
   const portfolioState = useAsync<PortfolioExtended>(() => api.getPortfolioExtended(), []);
   const holdingsState = useAsync<GameHolding[]>(() => api.getHoldings(), []);
   const tradesState = useAsync<GameTrade[]>(() => api.getGameTrades(50), []);
   const watchlistState = useAsync<WatchlistItem[]>(() => api.getWatchlist(), []);
   const symbolsState = useAsync<MarketSearchResult[]>(() => api.getMarketSymbols(), []);
+  const quotesState = useAsync<MarketQuote[]>(() => api.getMarketQuotes(), []);
+  const lessonsState = useAsync<{ lessons: Lesson[] }>(() => api.getLessons(), []);
 
   const [selectedSymbol, setSelectedSymbol] = useState<string>('RELIANCE');
-  const [marketDataState, setMarketDataState] = useState<{
-    data: MarketData | null;
-    loading: boolean;
-    error: string | null;
-  }>({ data: null, loading: false, error: null });
+  const [selectedRange, setSelectedRange] = useState<RangeKey>('1mo');
+  const marketDataState = useAsync<MarketData>(
+    () => api.getMarket(selectedSymbol, selectedRange),
+    [selectedSymbol, selectedRange],
+  );
 
-  const fetchMarketData = useCallback(async (symbol: string) => {
-    setMarketDataState({ data: null, loading: true, error: null });
-    try {
-      const data = await api.getMarket(symbol, '1mo');
-      setMarketDataState({ data, loading: false, error: null });
-    } catch (err) {
-      setMarketDataState({ data: null, loading: false, error: errorMessage(err) });
-    }
-  }, []);
+  const refreshAll = () => {
+    accountState.reload();
+    planCheckState.reload();
+    portfolioState.reload();
+    holdingsState.reload();
+    tradesState.reload();
+    watchlistState.reload();
+    quotesState.reload();
+  };
+
+  // ---- Expense plan change detection (never auto-reset) ----
+  const [planDialogOpen, setPlanDialogOpen] = useState(false);
+  const [planStep2, setPlanStep2] = useState(false);
+  const [planConfirmText, setPlanConfirmText] = useState('');
+  const [planBusy, setPlanBusy] = useState(false);
+  const [planDismissedVersion, setPlanDismissedVersion] = useState<number | null>(null);
+
+  const planChanged = planCheckState.data?.plan_changed ?? false;
+  const planVersion = planCheckState.data?.expense_plan_version ?? 0;
+  const planMessage = planCheckState.data?.message ?? null;
 
   useEffect(() => {
-    fetchMarketData(selectedSymbol);
-  }, [selectedSymbol, fetchMarketData]);
+    if (planChanged && planDismissedVersion !== planVersion) {
+      setPlanDialogOpen(true);
+      setPlanStep2(false);
+      setPlanConfirmText('');
+    }
+  }, [planChanged, planVersion, planDismissedVersion]);
+
+  const keepExistingGame = async () => {
+    setPlanBusy(true);
+    try {
+      await api.acknowledgeExpensePlanChange();
+      setPlanDismissedVersion(planVersion);
+      setPlanDialogOpen(false);
+      setPlanStep2(false);
+      showToast('Kept your existing virtual game. No positions were changed.', 'success');
+    } catch (err) {
+      showToast(errorMessage(err), 'error');
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const resetForNewPlan = async () => {
+    setPlanBusy(true);
+    try {
+      await api.initGameAccount({ force_reinit: true });
+      await api.acknowledgeExpensePlanChange();
+      setPlanDismissedVersion(planVersion);
+      setPlanDialogOpen(false);
+      setPlanStep2(false);
+      setPlanConfirmText('');
+      refreshAll();
+      showToast('Virtual game reset to your new available amount.', 'success');
+    } catch (err) {
+      showToast(errorMessage(err), 'error');
+    } finally {
+      setPlanBusy(false);
+    }
+  };
 
   // ---- Trade form ----
-  const [tradeModalOpen, setTradeModalOpen] = useState(false);
-  const [tradeSubmitting, setTradeSubmitting] = useState(false);
   const [tradeAction, setTradeAction] = useState<GameAction>('buy');
+  const [tradeSubmitting, setTradeSubmitting] = useState(false);
   const form = useForm<TradeValues>({
     resolver: zodResolver(tradeSchema),
     defaultValues: { symbol: 'RELIANCE', action: 'buy', quantity: 1 },
   });
 
-  const holding = portfolioState.data?.holdings.find((h) => h.symbol === form.getValues().symbol);
+  const formSymbol = form.watch('symbol');
+  const formQuantity = Number(form.watch('quantity')) || 0;
+  const quoteBySymbol = new Map((quotesState.data ?? []).map((q) => [q.symbol, q]));
+  const selectedQuote = quoteBySymbol.get(formSymbol);
+  const latestPrice = Number(priceOf(selectedQuote) ?? marketDataState.data?.points?.slice(-1)[0]?.close ?? 0);
+  const holding = portfolioState.data?.holdings.find((h) => h.symbol === formSymbol);
   const maxQuantity = tradeAction === 'sell' && holding ? Math.floor(Number(holding.quantity)) : Infinity;
+  const cash = Number(accountState.data?.cash ?? portfolioState.data?.cash ?? 0);
+  const estimatedTotal = formQuantity * latestPrice;
 
   const submitTrade = form.handleSubmit(async (values) => {
     setTradeSubmitting(true);
@@ -178,16 +216,10 @@ export function InvestLearnPage() {
         quantity: String(values.quantity),
         idempotency_key: `game-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       };
-      if (values.action === 'buy') {
-        await api.buyStock(body);
-      } else {
-        await api.sellStock(body);
-      }
+      if (values.action === 'buy') await api.buyStock(body);
+      else await api.sellStock(body);
       showToast(`Simulated ${values.action} of ${values.quantity} ${values.symbol} executed.`, 'success');
-      portfolioState.reload();
-      holdingsState.reload();
-      tradesState.reload();
-      setTradeModalOpen(false);
+      refreshAll();
       form.reset({ symbol: values.symbol, action: values.action, quantity: 1 });
     } catch (err) {
       showToast(errorMessage(err), 'error');
@@ -196,26 +228,34 @@ export function InvestLearnPage() {
     }
   });
 
-  // ---- Reset game dialog ----
+  const openTrade = (symbol: string, action: GameAction) => {
+    form.setValue('symbol', symbol);
+    form.setValue('action', action);
+    setTradeAction(action);
+    setSelectedSymbol(symbol);
+    setTab('trade');
+  };
+
+  // ---- Reset game dialog (two-step confirmation) ----
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
-  const [resetConfirming, setResetConfirming] = useState(false);
-  const [resetFirstConfirm, setResetFirstConfirm] = useState(false);
+  const [resetStep2, setResetStep2] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
+  const [resetConfirming, setResetConfirming] = useState(false);
 
   const handleReset = async () => {
     setResetConfirming(true);
     try {
       await api.resetGame({ confirm: true });
+      await api.acknowledgeExpensePlanChange();
       setResetDialogOpen(false);
-      setResetConfirming(false);
-      setResetFirstConfirm(false);
-      portfolioState.reload();
-      holdingsState.reload();
-      tradesState.reload();
+      setResetStep2(false);
+      setResetConfirmText('');
+      refreshAll();
       showToast('Virtual game account reset — fresh start.', 'success');
     } catch (err) {
-      setResetConfirming(false);
       showToast(errorMessage(err), 'error');
+    } finally {
+      setResetConfirming(false);
     }
   };
 
@@ -223,9 +263,9 @@ export function InvestLearnPage() {
   const [watchlistModalOpen, setWatchlistModalOpen] = useState(false);
   const [watchlistSymbol, setWatchlistSymbol] = useState('');
 
-  const addWatchlist = async () => {
+  const addWatchlist = async (symbol?: string) => {
     try {
-      await api.addToWatchlist({ symbol: watchlistSymbol.toUpperCase() });
+      await api.addToWatchlist({ symbol: (symbol ?? watchlistSymbol).toUpperCase() });
       watchlistState.reload();
       setWatchlistModalOpen(false);
       setWatchlistSymbol('');
@@ -246,25 +286,24 @@ export function InvestLearnPage() {
   };
 
   // ---- Chatbot ----
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatMessages, setChatMessages] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
+  const [chatLanguage, setChatLanguage] = useState<LanguageCode>('en-IN');
+  const [chatMessages, setChatMessages] = useState<
+    Array<{ role: 'user' | 'assistant'; content: string; meta?: GameChatResponse }>
+  >([]);
   const [chatInput, setChatInput] = useState('');
   const [chatSending, setChatSending] = useState(false);
 
-  const sendChat = async () => {
-    if (!chatInput.trim()) return;
-    const userMsg = chatInput.trim();
-    setChatMessages((prev) => [...prev, { role: 'user', content: userMsg }]);
+  const sendChat = async (override?: string) => {
+    const text = (override ?? chatInput).trim();
+    if (!text) return;
+    setChatMessages((prev) => [...prev, { role: 'user', content: text }]);
     setChatInput('');
     setChatSending(true);
     try {
-      const res = await api.gameChat({ message: userMsg, language: 'en-IN' });
-      setChatMessages((prev) => [...prev, { role: 'assistant', content: res.assistant_message }]);
+      const res = await api.gameChat({ message: text, language: chatLanguage });
+      setChatMessages((prev) => [...prev, { role: 'assistant', content: res.assistant_message, meta: res }]);
     } catch (err) {
-      setChatMessages((prev) => [
-        ...prev,
-        { role: 'assistant', content: errorMessage(err) },
-      ]);
+      setChatMessages((prev) => [...prev, { role: 'assistant', content: errorMessage(err) }]);
     } finally {
       setChatSending(false);
     }
@@ -272,20 +311,32 @@ export function InvestLearnPage() {
 
   const p = portfolioState.data;
   const acct = accountState.data;
+  const quotes = quotesState.data ?? [];
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-ink">Invest & Learn</h1>
-        <p className="mt-1 text-sm text-muted">
-          Virtual stock market simulation and financial learning. All trades are simulated — no real money, no real orders.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-ink">Invest &amp; Learn</h1>
+          <p className="mt-1 text-sm text-muted">
+            Virtual stock market simulation and financial learning. All trades are simulated — no real money, no real orders.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          leftIcon={<RotateCcw className="h-4 w-4" />}
+          onClick={() => { setResetDialogOpen(true); setResetStep2(false); setResetConfirmText(''); }}
+        >
+          Reset Game
+        </Button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="primary">VIRTUAL / EDUCATIONAL ONLY</Badge>
         <Badge tone="neutral">DELAYED / HISTORICAL DATA</Badge>
+        <Badge tone="warning">PAST PATTERNS DO NOT GUARANTEE FUTURE PRICES</Badge>
       </div>
 
       {/* Tab navigation */}
@@ -305,12 +356,49 @@ export function InvestLearnPage() {
         ))}
       </div>
 
-      {tab === 'dashboard' && <GameDashboard acct={acct} p={p} symbolsState={symbolsState} marketData={marketDataState} setTab={setTab} />}
-      {tab === 'explore' && <ExploreStocks symbolsState={symbolsState} selectedSymbol={selectedSymbol} setSelectedSymbol={setSelectedSymbol} />}
+      {tab === 'dashboard' && (
+        <GameDashboard
+          acct={acct}
+          p={p}
+          quotesState={quotesState}
+          marketData={marketDataState}
+          setTab={setTab}
+          openTrade={openTrade}
+          onReset={() => { setResetDialogOpen(true); setResetStep2(false); setResetConfirmText(''); }}
+        />
+      )}
+      {tab === 'explore' && (
+        <ExploreStocks
+          symbolsState={symbolsState}
+          quotesState={quotesState}
+          marketDataState={marketDataState}
+          selectedSymbol={selectedSymbol}
+          setSelectedSymbol={setSelectedSymbol}
+          selectedRange={selectedRange}
+          setSelectedRange={setSelectedRange}
+          watchlist={watchlistState.data ?? []}
+          addWatchlist={addWatchlist}
+          removeWatchlist={removeWatchlist}
+          openTrade={openTrade}
+        />
+      )}
       {tab === 'portfolio' && <PortfolioView p={p} />}
-      {tab === 'watchlist' && <WatchlistView watchlistState={watchlistState} symbolsState={symbolsState} addWatchlist={addWatchlist} removeWatchlist={removeWatchlist} watchlistModalOpen={watchlistModalOpen} setWatchlistModalOpen={setWatchlistModalOpen} watchlistSymbol={watchlistSymbol} setWatchlistSymbol={setWatchlistSymbol} />}
+      {tab === 'watchlist' && (
+        <WatchlistView
+          watchlistState={watchlistState}
+          quotes={quotes}
+          symbolsState={symbolsState}
+          addWatchlist={addWatchlist}
+          removeWatchlist={removeWatchlist}
+          watchlistModalOpen={watchlistModalOpen}
+          setWatchlistModalOpen={setWatchlistModalOpen}
+          watchlistSymbol={watchlistSymbol}
+          setWatchlistSymbol={setWatchlistSymbol}
+          openTrade={openTrade}
+        />
+      )}
       {tab === 'trade' && (
-        <Modal open={tradeModalOpen} onClose={() => setTradeModalOpen(false)} title="Simulated Buy / Sell" size="lg">
+        <Card title="Simulated Buy / Sell" subtitle="Executes at the latest delayed closing price — no real money moves">
           <TradeView
             form={form}
             submitTrade={submitTrade}
@@ -319,29 +407,72 @@ export function InvestLearnPage() {
             setTradeAction={setTradeAction}
             maxQuantity={maxQuantity}
             holding={holding}
-            marketData={marketDataState}
+            quote={selectedQuote}
+            symbols={symbolsState.data ?? []}
+            cash={cash}
+            estimatedTotal={estimatedTotal}
             setTab={setTab}
           />
-        </Modal>
+        </Card>
       )}
       {tab === 'history' && <TradeHistoryView tradesState={tradesState} />}
-      {tab === 'learn' && <LearnAlchemy lessonsState={useAsync<{ lessons: Lesson[] }>(() => api.getLessons(), [])} />}
+      {tab === 'learn' && <LearnAlchemy lessonsState={lessonsState} />}
       {tab === 'quizzes' && <QuizzesView />}
-      {tab === 'chat' && <ChatView chatOpen={chatOpen} setChatOpen={setChatOpen} chatMessages={chatMessages} chatInput={chatInput} setChatInput={setChatInput} chatSending={chatSending} sendChat={sendChat} />}
+      {tab === 'chat' && (
+        <ChatView
+          chatLanguage={chatLanguage}
+          setChatLanguage={setChatLanguage}
+          chatMessages={chatMessages}
+          chatInput={chatInput}
+          setChatInput={setChatInput}
+          chatSending={chatSending}
+          sendChat={sendChat}
+        />
+      )}
 
       {/* Expense plan change dialog */}
-      <Modal open={showPlanDialog && planChanged} onClose={() => setShowPlanDialog(false)} title="Expense plan changed" size="md">
+      <Modal open={planDialogOpen && planChanged} onClose={() => void keepExistingGame()} title="Expense plan changed" size="md">
         <p className="mb-4 leading-relaxed text-muted">{planMessage}</p>
-        <p className="mb-4 text-xs text-warning">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning mr-2" />
-          Resetting will permanently erase your virtual portfolio, holdings, and trade history. This cannot be undone.
-        </p>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setShowPlanDialog(false)}>Keep Existing Game</Button>
-          <Button variant="danger" loading={planDialogConfirming} onClick={handlePlanReset} disabled={planDialogConfirming}>
-            Reset Game
-          </Button>
-        </div>
+        {!planStep2 ? (
+          <>
+            <p className="mb-4 text-xs text-warning">
+              <AlertTriangle className="mr-2 inline h-3.5 w-3.5 shrink-0" />
+              Resetting will permanently erase your virtual portfolio, holdings, and trade history. This cannot be undone.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" loading={planBusy} onClick={() => void keepExistingGame()}>
+                Keep Existing Game
+              </Button>
+              <Button variant="danger" disabled={planBusy} onClick={() => setPlanStep2(true)}>
+                Reset Game
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div className="space-y-3">
+            <p className="rounded-xl border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
+              Final confirmation: this permanently erases all virtual holdings, cash balance, and trade history.
+            </p>
+            <p className="text-xs font-medium text-ink">Type &quot;RESET&quot; to confirm:</p>
+            <Input
+              value={planConfirmText}
+              onChange={(e) => setPlanConfirmText(e.target.value.toUpperCase())}
+              placeholder="RESET"
+              className="w-36"
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" disabled={planBusy} onClick={() => setPlanStep2(false)}>Back</Button>
+              <Button
+                variant="danger"
+                loading={planBusy}
+                disabled={planBusy || planConfirmText !== 'RESET'}
+                onClick={() => void resetForNewPlan()}
+              >
+                Permanently Reset Game
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Reset game dialog */}
@@ -350,32 +481,32 @@ export function InvestLearnPage() {
           This will close all virtual positions, clear your portfolio and trade history, and start a fresh game using
           your current available unplanned amount.
         </p>
-        {!resetFirstConfirm ? (
+        {!resetStep2 ? (
           <>
             <p className="mb-4 text-xs text-warning">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning mr-2" />
+              <AlertTriangle className="mr-2 inline h-3.5 w-3.5 shrink-0" />
               This action permanently erases your virtual portfolio and game history.
             </p>
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setResetDialogOpen(false)}>Cancel</Button>
-              <Button variant="secondary" onClick={() => setResetFirstConfirm(true)}>I understand, continue</Button>
+              <Button variant="secondary" onClick={() => setResetStep2(true)}>I understand, continue</Button>
             </div>
           </>
         ) : (
           <div className="space-y-3">
-            <p className="text-xs font-medium text-ink">Type "RESET" to confirm:</p>
+            <p className="text-xs font-medium text-ink">Type &quot;RESET&quot; to confirm:</p>
             <Input
               value={resetConfirmText}
               onChange={(e) => setResetConfirmText(e.target.value.toUpperCase())}
               placeholder="RESET"
-              className="w-32"
+              className="w-36"
             />
             <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setResetFirstConfirm(false)}>Cancel</Button>
+              <Button variant="outline" disabled={resetConfirming} onClick={() => setResetStep2(false)}>Back</Button>
               <Button
                 variant="danger"
                 loading={resetConfirming}
-                onClick={handleReset}
+                onClick={() => void handleReset()}
                 disabled={resetConfirming || resetConfirmText !== 'RESET'}
               >
                 Reset Game
@@ -388,36 +519,73 @@ export function InvestLearnPage() {
   );
 }
 
+/* ========================= Shared quote helpers ========================= */
+
+function QuotePrice({ quote }: { quote: MarketQuote | undefined }) {
+  const price = priceOf(quote);
+  if (!price) return <span className="font-mono text-muted">—</span>;
+  const pct = quote?.change_pct;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="font-mono font-semibold tabular text-ink">{formatINR(price)}</span>
+      {pct != null && (
+        <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold tabular ${pct >= 0 ? 'text-success' : 'text-error'}`}>
+          {pct >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+          {pct >= 0 ? '+' : ''}{pct.toFixed(2)}%
+        </span>
+      )}
+    </div>
+  );
+}
+
+function QuoteFootnote({ quote }: { quote: MarketQuote | undefined }) {
+  if (!quote) return <p className="mt-1 text-[10px] text-muted">Loading delayed quote…</p>;
+  return (
+    <div className="mt-1.5 space-y-1">
+      <p className="text-[10px] text-muted">
+        {quote.as_of ? `Close ${quote.as_of}` : 'No close available'} · Delayed
+        {quote.is_sample ? ' · SAMPLE DATA' : ''}
+      </p>
+      {quote.data_error && <p className="text-[10px] text-warning">{quote.data_error}</p>}
+    </div>
+  );
+}
+
 /* ========================= Game Dashboard ========================= */
 
 function GameDashboard({
   acct,
   p,
-  symbolsState,
+  quotesState,
   marketData,
   setTab,
+  openTrade,
+  onReset,
 }: {
   acct: GameAccount | null | undefined;
   p: PortfolioExtended | null | undefined;
-  symbolsState: { data: MarketSearchResult[] | null; loading: boolean; error: string | null };
-  marketData: { data: MarketData | null; loading: boolean; error: string | null };
+  quotesState: AsyncState<MarketQuote[]>;
+  marketData: AsyncState<MarketData>;
   setTab: (t: Tab) => void;
+  openTrade: (symbol: string, action: GameAction) => void;
+  onReset: () => void;
 }) {
-  const cash = acct?.cash ?? '0.00';
-  const totalValue = p?.total_value ?? '0.00';
+  const cash = acct?.cash ?? p?.cash ?? '0.00';
+  const totalValue = p?.total_value ?? cash;
   const totalPnl = p?.total_pnl ?? '0.00';
   const pnlNum = Number(totalPnl);
   const holdingsCount = p?.holdings.length ?? 0;
-
-  const latestClose = marketData.data?.points?.[marketData.data.points.length - 1]?.close ?? 0;
+  const quotes = quotesState.data ?? [];
+  const quoteBySymbol = new Map(quotes.map((q) => [q.symbol, q]));
+  const latestClose = marketData.data?.points?.[marketData.data.points.length - 1]?.close;
 
   return (
     <div className="space-y-5">
-      {/* Top metrics */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <p className="text-xs text-muted">Virtual cash</p>
           <p className="mt-1.5 text-2xl font-bold tabular text-ink">{formatINR(cash)}</p>
+          <p className="mt-1 text-[10px] text-muted">Separate from real wallet</p>
         </Card>
         <Card>
           <p className="text-xs text-muted">Total portfolio value</p>
@@ -428,6 +596,9 @@ function GameDashboard({
           <p className={`mt-1.5 text-2xl font-bold tabular ${pnlNum >= 0 ? 'text-success' : 'text-error'}`}>
             {pnlNum >= 0 ? '+' : ''}{formatINR(totalPnl)}
           </p>
+          <p className="mt-1 text-[10px] text-muted">
+            Realized: {formatINR(p?.realized_pnl ?? '0.00')} · Unrealized: {formatINR(p?.unrealized_pnl ?? '0.00')}
+          </p>
         </Card>
         <Card>
           <p className="text-xs text-muted">Holdings</p>
@@ -435,23 +606,43 @@ function GameDashboard({
         </Card>
       </div>
 
-      {/* Market overview */}
-      <Card title="Market overview" subtitle="Delayed / historical data for learning">
-        <div className="grid gap-4 sm:grid-cols-3">
-          {symbolsState.data?.slice(0, 6).map((s) => (
-            <div key={s.symbol} className="rounded-xl border border-white/[0.06] bg-surface p-3">
-              <p className="text-[11px] font-semibold text-ink">{s.symbol}</p>
-              <p className="text-xs text-muted">{s.name}</p>
-              <p className="mt-1 text-sm font-mono tabular text-ink">
-                {marketData.data?.symbol === s.symbol ? formatINR(String(latestClose)) : '—'}
-              </p>
-            </div>
-          ))}
-        </div>
+      <Card title="Market overview" subtitle="Delayed daily closing prices for learning — click a symbol to trade">
+        {quotesState.loading && quotes.length === 0 ? (
+          <LoadingSpinner label="Loading market quotes…" />
+        ) : quotesState.error && quotes.length === 0 ? (
+          <ErrorState message={quotesState.error} onRetry={quotesState.reload} />
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {quotes.map((q) => (
+              <div
+                key={q.symbol}
+                className="rounded-xl border border-white/[0.06] bg-surface p-3 transition hover:border-primary/40"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-ink">{q.symbol}</p>
+                  <Badge tone="neutral">{q.exchange}</Badge>
+                </div>
+                <p className="mt-0.5 truncate text-[11px] text-muted">{q.name}</p>
+                <div className="mt-1.5">
+                  <QuotePrice quote={q} />
+                </div>
+                <QuoteFootnote quote={q} />
+                <div className="mt-2 flex gap-2">
+                  <Button variant="ghost" size="sm" onClick={() => openTrade(q.symbol, 'buy')}>Buy</Button>
+                  <Button variant="ghost" size="sm" onClick={() => setTab('explore')}>Chart</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {marketData.error && <p className="mt-3 text-[11px] text-error">{marketData.error}</p>}
+        {latestClose != null && (
+          <p className="mt-3 text-[11px] text-muted">
+            Latest {marketData.data?.symbol} close: {formatINR(String(latestClose))} ({marketData.data?.points?.slice(-1)[0]?.date})
+          </p>
+        )}
       </Card>
 
-      {/* Portfolio summary */}
       <Card title="Portfolio summary" subtitle="Your virtual positions at a glance">
         {p?.holdings.length === 0 ? (
           <EmptyState title="No holdings yet" description="Buy your first stock in the Buy / Sell tab." />
@@ -469,38 +660,44 @@ function GameDashboard({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.05] tabular">
-                {p?.holdings.map((h) => {
-                  const pnlNum = Number(h.unrealized_pnl);
+                {(p?.holdings ?? []).map((h) => {
+                  const hPnl = Number(h.unrealized_pnl);
                   return (
                     <tr key={h.symbol}>
-                      <td className="py-3 pr-3 font-semibold text-ink">{h.symbol}</td>
+                      <td className="py-3 pr-3 font-semibold text-ink">
+                        {h.symbol}
+                        {h.price_is_sample && <span className="ml-1 text-[10px] text-warning">SAMPLE</span>}
+                      </td>
                       <td className="py-3 pr-3 text-right">{h.quantity}</td>
                       <td className="py-3 pr-3 text-right">{formatINR(h.avg_price)}</td>
                       <td className="py-3 pr-3 text-right">{formatINR(h.current_price)}</td>
                       <td className="py-3 text-right font-semibold text-ink">{formatINR(h.current_value)}</td>
-                      <td className={`py-3 text-right font-semibold ${pnlNum >= 0 ? 'text-success' : 'text-error'}`}>
-                        {pnlNum >= 0 ? '+' : ''}{formatINR(h.unrealized_pnl)} ({h.unrealized_pnl_pct.toFixed(1)}%)
+                      <td className={`py-3 text-right font-semibold ${hPnl >= 0 ? 'text-success' : 'text-error'}`}>
+                        {hPnl >= 0 ? '+' : ''}{formatINR(h.unrealized_pnl)} ({h.unrealized_pnl_pct.toFixed(1)}%)
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+            {quoteBySymbol.size === 0 && <p className="mt-2 text-[11px] text-muted">Waiting for delayed price updates…</p>}
           </div>
         )}
       </Card>
 
-      {/* Quick actions */}
       <Card title="Quick actions" subtitle="Start trading or learning">
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Button fullWidth variant="primary" leftIcon={<Plus className="h-4 w-4" />} onClick={() => void setTab('trade')}>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Button fullWidth variant="primary" leftIcon={<Plus className="h-4 w-4" />} onClick={() => openTrade('RELIANCE', 'buy')}>
             Buy Stock
           </Button>
-          <Button fullWidth variant="outline" leftIcon={<TrendingDown className="h-4 w-4" />} onClick={() => void setTab('trade')}>
+          <Button fullWidth variant="outline" leftIcon={<TrendingDown className="h-4 w-4" />} onClick={() => setTab('trade')}>
             Sell Stock
           </Button>
-          <Button fullWidth variant="secondary" leftIcon={<Play className="h-4 w-4" />} onClick={() => void setTab('learn')}>
+          <Button fullWidth variant="secondary" leftIcon={<Play className="h-4 w-4" />} onClick={() => setTab('learn')}>
             Learn Alchemy
+          </Button>
+          <Button fullWidth variant="ghost" leftIcon={<RotateCcw className="h-4 w-4" />} onClick={onReset}>
+            Reset Game
           </Button>
         </div>
       </Card>
@@ -512,71 +709,164 @@ function GameDashboard({
 
 function ExploreStocks({
   symbolsState,
+  quotesState,
+  marketDataState,
   selectedSymbol,
   setSelectedSymbol,
+  selectedRange,
+  setSelectedRange,
+  watchlist,
+  addWatchlist,
+  removeWatchlist,
+  openTrade,
 }: {
-  symbolsState: { data: MarketSearchResult[] | null; loading: boolean; error: string | null };
+  symbolsState: AsyncState<MarketSearchResult[]>;
+  quotesState: AsyncState<MarketQuote[]>;
+  marketDataState: AsyncState<MarketData>;
   selectedSymbol: string;
   setSelectedSymbol: (s: string) => void;
+  selectedRange: RangeKey;
+  setSelectedRange: (r: RangeKey) => void;
+  watchlist: WatchlistItem[];
+  addWatchlist: (symbol?: string) => void;
+  removeWatchlist: (symbol: string) => void;
+  openTrade: (symbol: string, action: GameAction) => void;
 }) {
   const [searchQuery, setSearchQuery] = useState('');
-
   const symbols = symbolsState.data ?? [];
+  const quotes = quotesState.data ?? [];
+  const quoteBySymbol = new Map(quotes.map((q) => [q.symbol, q]));
   const filtered = symbols.filter(
     (s) =>
       s.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
       s.name.toLowerCase().includes(searchQuery.toLowerCase()),
   );
+  const selectedQuote = quoteBySymbol.get(selectedSymbol);
+  const points = marketDataState.data?.points ?? [];
+  const isWatched = watchlist.some((w) => w.symbol === selectedSymbol);
 
   return (
     <div className="space-y-5">
-      <div className="flex gap-2">
-        <Input
-          placeholder="Search stocks (e.g. RELIANCE, TCS)"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          leftAdornment={<Search className="h-4 w-4 shrink-0" />}
-          className="flex-1 max-w-md"
-        />
-      </div>
+      <Card title="Explore NSE / BSE stocks" subtitle="Delayed or historical prices — never real-time, never fabricated">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            placeholder="Search stocks (e.g. RELIANCE, TCS)"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            leftAdornment={<Search className="h-4 w-4 shrink-0" />}
+            className="flex-1 max-w-md"
+          />
+          {quotesState.loading && <LoadingSpinner label="Fetching prices…" className="py-0" />}
+        </div>
 
-      {filtered.length === 0 ? (
-        <EmptyState title="No stocks found" description="Try a different search term." />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {filtered.map((s) => {
-            const isSelected = s.symbol === selectedSymbol;
-            return (
+        {symbolsState.error && <ErrorState message={symbolsState.error} onRetry={symbolsState.reload} />}
+        {!symbolsState.loading && !symbolsState.error && filtered.length === 0 ? (
+          <EmptyState title="No stocks found" description="Try a different search term." />
+        ) : (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {filtered.map((s) => {
+              const isSelected = s.symbol === selectedSymbol;
+              const q = quoteBySymbol.get(s.symbol);
+              return (
+                <button
+                  key={s.symbol}
+                  type="button"
+                  onClick={() => setSelectedSymbol(s.symbol)}
+                  className={`flex flex-col gap-1.5 rounded-xl border p-3 text-left transition ${
+                    isSelected ? 'border-primary bg-primary/10' : 'border-white/[0.06] hover:border-primary/40 hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-ink">{s.symbol}</span>
+                    <Badge tone="neutral">{s.exchange}</Badge>
+                  </div>
+                  <p className="truncate text-xs text-muted">{s.name}</p>
+                  <QuotePrice quote={q} />
+                  <QuoteFootnote quote={q} />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+      <Card
+        title={`${selectedSymbol} — price history`}
+        subtitle={marketDataState.data?.data_source ?? 'Delayed/historical educational data'}
+        icon={<BarChart3 className="h-5 w-5" />}
+        action={
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => (isWatched ? removeWatchlist(selectedSymbol) : void addWatchlist(selectedSymbol))}
+              disabled={!isWatched && Boolean(watchlist.find((w) => w.symbol === selectedSymbol))}
+            >
+              <Star className={`h-3.5 w-3.5 ${isWatched ? 'fill-warning text-warning' : ''}`} />
+              {isWatched ? 'Watching' : 'Watch'}
+            </Button>
+          </div>
+        }
+      >
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs text-muted">Latest delayed close</p>
+            <QuotePrice quote={selectedQuote} />
+            <QuoteFootnote quote={selectedQuote} />
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {RANGES.map((r) => (
               <button
-                key={s.symbol}
+                key={r}
                 type="button"
-                onClick={() => setSelectedSymbol(s.symbol)}
-                className={`flex flex-col gap-2 rounded-xl border p-3 transition ${
-                  isSelected ? 'border-primary bg-primary/10' : 'border-white/[0.06] hover:border-primary/40 hover:bg-white/[0.04]'
+                onClick={() => setSelectedRange(r)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                  selectedRange === r ? 'bg-primary text-background' : 'bg-white/[0.06] text-muted hover:text-ink'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-ink">{s.symbol}</span>
-                  <Badge tone="neutral">{s.exchange}</Badge>
-                </div>
-                <p className="text-xs text-muted">{s.name}</p>
-                <p className="mt-1 text-[11px] font-mono text-muted">{s.currency}</p>
+                {r}
               </button>
-            );
-          })}
+            ))}
+          </div>
         </div>
-      )}
+
+        {marketDataState.loading ? (
+          <LoadingSpinner label="Loading historical chart…" />
+        ) : marketDataState.error ? (
+          <ErrorState message={marketDataState.error} onRetry={marketDataState.reload} />
+        ) : points.length === 0 ? (
+          <EmptyState title="No chart points available" />
+        ) : (
+          <SimpleLineChart
+            data={points.map((pt) => ({ date: pt.date, value: Number(pt.close) }))}
+            label="Delayed close"
+            money
+            height={260}
+          />
+        )}
+
+        {marketDataState.data && (
+          <div className="mt-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs leading-relaxed text-warning">
+            <strong>Educational data notice:</strong> {marketDataState.data.explanation} Past patterns do not guarantee future prices.
+          </div>
+        )}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button variant="primary" onClick={() => openTrade(selectedSymbol, 'buy')}>
+            Simulated Buy {selectedSymbol}
+          </Button>
+          <Button variant="outline" onClick={() => openTrade(selectedSymbol, 'sell')}>
+            Simulated Sell {selectedSymbol}
+          </Button>
+        </div>
+      </Card>
     </div>
   );
 }
 
 /* ========================= Portfolio View ========================= */
 
-function PortfolioView({
-  p,
-}: {
-  p: PortfolioExtended | null | undefined;
-}) {
+function PortfolioView({ p }: { p: PortfolioExtended | null | undefined }) {
   if (!p) return <LoadingSpinner />;
 
   const totalPnlNum = Number(p.total_pnl);
@@ -602,6 +892,9 @@ function PortfolioView({
           <p className={`mt-1.5 text-2xl font-bold tabular ${totalPnlNum >= 0 ? 'text-success' : 'text-error'}`}>
             {totalPnlNum >= 0 ? '+' : ''}{formatINR(p.total_pnl)} ({p.total_pnl_pct.toFixed(1)}%)
           </p>
+          <p className="mt-1 text-[10px] text-muted">
+            Realized: {formatINR(p.realized_pnl)} · Unrealized: {formatINR(p.unrealized_pnl)}
+          </p>
         </Card>
       </div>
 
@@ -622,23 +915,32 @@ function PortfolioView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.05] tabular">
-                {p?.holdings.map((h) => {
-                  const pnlNum = Number(h.unrealized_pnl);
+                {p.holdings.map((h) => {
+                  const hPnl = Number(h.unrealized_pnl);
                   return (
                     <tr key={h.symbol}>
-                      <td className="py-3 pr-3 font-semibold text-ink">{h.symbol}</td>
+                      <td className="py-3 pr-3 font-semibold text-ink">
+                        {h.symbol}
+                        {h.price_is_sample && <span className="ml-1 text-[10px] text-warning">SAMPLE</span>}
+                      </td>
                       <td className="py-3 pr-3 text-right">{h.quantity}</td>
                       <td className="py-3 pr-3 text-right">{formatINR(h.avg_price)}</td>
                       <td className="py-3 pr-3 text-right">{formatINR(h.current_price)}</td>
                       <td className="py-3 text-right font-semibold text-ink">{formatINR(h.current_value)}</td>
-                      <td className={`py-3 text-right font-semibold ${pnlNum >= 0 ? 'text-success' : 'text-error'}`}>
-                        {pnlNum >= 0 ? '+' : ''}{formatINR(h.unrealized_pnl)} ({h.unrealized_pnl_pct.toFixed(1)}%)
+                      <td className={`py-3 text-right font-semibold ${hPnl >= 0 ? 'text-success' : 'text-error'}`}>
+                        {hPnl >= 0 ? '+' : ''}{formatINR(h.unrealized_pnl)} ({h.unrealized_pnl_pct.toFixed(1)}%)
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+            <p className="mt-3 text-[11px] text-muted">
+              {p.holdings.find((h) => h.price_date)?.price_date
+                ? `Prices as of ${p.holdings.find((h) => h.price_date)?.price_date} (delayed daily close). `
+                : ''}
+              Unrealized P&amp;L uses the latest delayed close; realized P&amp;L is locked in at each simulated sell.
+            </p>
           </div>
         )}
       </Card>
@@ -654,7 +956,8 @@ function PortfolioView({
                   <th className="py-2.5 pr-3 text-right">Action</th>
                   <th className="py-2.5 pr-3 text-right">Qty</th>
                   <th className="py-2.5 pr-3 text-right">Price</th>
-                  <th className="py-2.5 text-right">Total</th>
+                  <th className="py-2.5 pr-3 text-right">Total</th>
+                  <th className="py-2.5 pr-3 text-right">Realized P&amp;L</th>
                   <th className="py-2.5 text-right">Date</th>
                 </tr>
               </thead>
@@ -668,7 +971,10 @@ function PortfolioView({
                     </td>
                     <td className="py-3 pr-3 text-right">{t.quantity}</td>
                     <td className="py-3 pr-3 text-right">{formatINR(t.price)}</td>
-                    <td className="py-3 text-right font-semibold text-ink">{formatINR(t.total)}</td>
+                    <td className="py-3 pr-3 text-right font-semibold text-ink">{formatINR(t.total)}</td>
+                    <td className="py-3 pr-3 text-right">
+                      {t.action === 'sell' ? formatINR(t.realized_pnl ?? '0.00') : '—'}
+                    </td>
                     <td className="py-3 text-right text-[11px] text-muted">{formatDateTime(t.executed_at)}</td>
                   </tr>
                 ))}
@@ -685,6 +991,7 @@ function PortfolioView({
 
 function WatchlistView({
   watchlistState,
+  quotes,
   symbolsState,
   addWatchlist,
   removeWatchlist,
@@ -692,18 +999,22 @@ function WatchlistView({
   setWatchlistModalOpen,
   watchlistSymbol,
   setWatchlistSymbol,
+  openTrade,
 }: {
-  watchlistState: { data: WatchlistItem[] | null; loading: boolean; error: string | null };
-  symbolsState: { data: MarketSearchResult[] | null; loading: boolean; error: string | null };
-  addWatchlist: () => void;
+  watchlistState: AsyncState<WatchlistItem[]>;
+  quotes: MarketQuote[];
+  symbolsState: AsyncState<MarketSearchResult[]>;
+  addWatchlist: (symbol?: string) => void;
   removeWatchlist: (symbol: string) => void;
   watchlistModalOpen: boolean;
   setWatchlistModalOpen: (v: boolean) => void;
   watchlistSymbol: string;
   setWatchlistSymbol: (v: string) => void;
+  openTrade: (symbol: string, action: GameAction) => void;
 }) {
   const watchlist = watchlistState.data ?? [];
   const allSymbols = symbolsState.data ?? [];
+  const quoteBySymbol = new Map(quotes.map((q) => [q.symbol, q]));
 
   return (
     <div className="space-y-5">
@@ -713,26 +1024,33 @@ function WatchlistView({
         </Button>
       </div>
 
+      {watchlistState.error && <ErrorState message={watchlistState.error} onRetry={watchlistState.reload} />}
       {watchlist.length === 0 ? (
         <EmptyState title="Watchlist is empty" description="Add stocks you want to follow." />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {watchlist.map((item) => {
             const symbolInfo = allSymbols.find((s) => s.symbol === item.symbol);
+            const quote = quoteBySymbol.get(item.symbol);
             return (
               <Card key={item.symbol} className="p-3">
-                <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center justify-between mb-1">
                   <span className="font-semibold text-ink">{item.symbol}</span>
                   <button
                     type="button"
                     onClick={() => removeWatchlist(item.symbol)}
                     className="rounded-lg p-1 text-muted hover:text-error hover:bg-error/10"
+                    aria-label={`Remove ${item.symbol}`}
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
                 {symbolInfo && <p className="text-xs text-muted">{symbolInfo.name}</p>}
-                <p className="mt-1 text-[11px] font-mono text-muted">{symbolInfo?.exchange ?? ''}</p>
+                <QuotePrice quote={quote} />
+                <QuoteFootnote quote={quote} />
+                <Button variant="ghost" size="sm" className="mt-2" onClick={() => openTrade(item.symbol, 'buy')}>
+                  Simulate Buy
+                </Button>
               </Card>
             );
           })}
@@ -740,15 +1058,20 @@ function WatchlistView({
       )}
 
       <Modal open={watchlistModalOpen} onClose={() => setWatchlistModalOpen(false)} title="Add to watchlist" size="sm">
-        <Input
+        <Select
           label="Symbol"
           value={watchlistSymbol}
-          onChange={(e) => setWatchlistSymbol(e.target.value.toUpperCase())}
-          placeholder="e.g. RELIANCE"
+          onChange={(e) => setWatchlistSymbol(e.target.value)}
+          options={[
+            { value: '', label: 'Choose a stock…' },
+            ...allSymbols
+              .filter((s) => !watchlist.some((w) => w.symbol === s.symbol))
+              .map((s) => ({ value: s.symbol, label: `${s.symbol} — ${s.name}` })),
+          ]}
         />
-        <div className="flex gap-2">
+        <div className="mt-4 flex gap-2">
           <Button variant="outline" onClick={() => setWatchlistModalOpen(false)}>Cancel</Button>
-          <Button variant="primary" disabled={!watchlistSymbol} onClick={addWatchlist}>Add</Button>
+          <Button variant="primary" disabled={!watchlistSymbol} onClick={() => void addWatchlist()}>Add</Button>
         </div>
       </Modal>
     </div>
@@ -765,7 +1088,10 @@ function TradeView({
   setTradeAction,
   maxQuantity,
   holding,
-  marketData,
+  quote,
+  symbols,
+  cash,
+  estimatedTotal,
   setTab,
 }: {
   form: ReturnType<typeof useForm<z.infer<typeof tradeSchema>>>;
@@ -775,23 +1101,26 @@ function TradeView({
   setTradeAction: (v: GameAction) => void;
   maxQuantity: number;
   holding: { quantity: string; current_price: string } | undefined;
-  marketData: { data: MarketData | null; loading: boolean; error: string | null };
+  quote: MarketQuote | undefined;
+  symbols: MarketSearchResult[];
+  cash: number;
+  estimatedTotal: number;
   setTab: (t: Tab) => void;
 }) {
-  const latestPrice = marketData.data?.points?.[marketData.data.points.length - 1]?.close ?? 0;
-  const quantityNum = Number(form.getValues().quantity);
-  const total = quantityNum * Number(latestPrice);
+  const quantityNum = Number(form.watch('quantity')) || 0;
+  const cashAfter = tradeAction === 'buy' ? cash - estimatedTotal : cash + estimatedTotal;
+  const insufficientBuy = tradeAction === 'buy' && estimatedTotal > cash;
+  const insufficientSell = tradeAction === 'sell' && (holding == null || quantityNum > maxQuantity);
 
   return (
-    <div className="space-y-4">
+    <form onSubmit={submitTrade} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <Select
           label="Symbol"
-          options={MARKET_SYMBOLS.map((s) => ({ value: s, label: s }))}
-          value={form.getValues().symbol}
-          onChange={(e) => {
-            form.setValue('symbol', e.target.value);
-          }}
+          options={(symbols.length ? symbols : [{ symbol: 'RELIANCE', name: 'Reliance Industries', exchange: 'NSE', currency: 'INR' }])
+            .map((s) => ({ value: s.symbol, label: `${s.symbol} — ${s.name}` }))}
+          value={form.watch('symbol')}
+          onChange={(e) => form.setValue('symbol', e.target.value)}
           error={form.formState.errors.symbol?.message}
         />
         <Select
@@ -802,8 +1131,9 @@ function TradeView({
           ]}
           value={tradeAction}
           onChange={(e) => {
-            setTradeAction(e.target.value as GameAction);
-            form.setValue('action', e.target.value as GameAction);
+            const next = e.target.value as GameAction;
+            setTradeAction(next);
+            form.setValue('action', next);
           }}
         />
       </div>
@@ -812,8 +1142,8 @@ function TradeView({
         <Input
           type="number"
           min={1}
-          max={maxQuantity}
-          label="Quantity"
+          max={maxQuantity === Infinity ? undefined : maxQuantity}
+          label="Quantity (whole shares)"
           error={form.formState.errors.quantity?.message}
           {...form.register('quantity')}
         />
@@ -821,60 +1151,72 @@ function TradeView({
           type="number"
           step="0.01"
           min="0.01"
-          label="Est. price (₹, delayed)"
-          defaultValue={String(latestPrice)}
+          label="Exec. price (₹, delayed)"
+          value={quote?.price != null ? String(quote.price) : ''}
           readOnly
           className="bg-surface/50"
         />
       </div>
+      <QuoteFootnote quote={quote} />
 
       <div className="rounded-xl border border-white/[0.06] bg-surface/60 p-3">
         <div className="flex justify-between text-sm">
-          <span className="text-muted">Estimated total</span>
-          <span className="font-semibold text-ink">{formatINR(String(total))}</span>
+          <span className="text-muted">Available virtual cash</span>
+          <span className="font-semibold text-ink">{formatINR(String(cash))}</span>
         </div>
-        <div className="flex justify-between text-sm mt-1">
+        <div className="mt-1 flex justify-between text-sm">
+          <span className="text-muted">Estimated total</span>
+          <span className="font-semibold text-ink">{formatINR(String(estimatedTotal))}</span>
+        </div>
+        <div className="mt-1 flex justify-between text-sm">
           <span className="text-muted">Virtual cash after trade</span>
-          <span className={`font-semibold ${tradeAction === 'buy' ? 'text-error' : 'text-success'}`}>
-            {formatINR(String(Math.max(0, 10000 - total)))}
+          <span className={`font-semibold ${cashAfter < 0 ? 'text-error' : 'text-success'}`}>
+            {formatINR(String(Math.max(0, cashAfter)))}
           </span>
         </div>
-        {tradeAction === 'buy' && total > 10000 ? (
-          <p className="mt-2 text-[11px] text-error">Insufficient virtual cash for this purchase.</p>
-        ) : null}
-        {tradeAction === 'sell' && holding && quantityNum > maxQuantity ? (
-          <p className="mt-2 text-[11px] text-error">You only own {holding.quantity} shares of {form.getValues().symbol}.</p>
-        ) : null}
+        {tradeAction === 'sell' && holding && (
+          <p className="mt-2 text-[11px] text-muted">
+            You hold {holding.quantity} shares of {form.watch('symbol')}.
+          </p>
+        )}
+        {insufficientBuy && <p className="mt-2 text-[11px] text-error">Insufficient virtual cash for this purchase.</p>}
+        {insufficientSell && <p className="mt-2 text-[11px] text-error">Not enough virtual shares to sell.</p>}
+        {quote?.is_sample && (
+          <p className="mt-2 text-[11px] text-warning">
+            SAMPLE educational price — live market data was unavailable.
+          </p>
+        )}
       </div>
 
       <p className="text-[11px] leading-relaxed text-muted">
-        Simulated trades use delayed market data and do not replicate actual exchange execution. No real money moves.
+        Simulated trades use delayed market data and do not replicate actual exchange execution. No real money moves. Past patterns do not guarantee future prices.
       </p>
 
       <div className="flex gap-2">
-        <Button variant="outline" onClick={() => void setTab('portfolio')}>Cancel</Button>
+        <Button type="button" variant="outline" onClick={() => setTab('portfolio')}>Cancel</Button>
         <Button
+          type="submit"
           variant="primary"
           loading={tradeSubmitting}
-          onClick={(e) => void submitTrade(e as FormEvent)}
-          disabled={tradeSubmitting || quantityNum <= 0}
+          disabled={tradeSubmitting || quantityNum <= 0 || insufficientBuy || insufficientSell || !quote?.price}
         >
           Confirm {tradeAction === 'buy' ? 'Buy' : 'Sell'}
         </Button>
       </div>
-    </div>
+    </form>
   );
 }
 
 /* ========================= Trade History View ========================= */
 
-function TradeHistoryView({ tradesState }: { tradesState: { data: GameTrade[] | null; loading: boolean; error: string | null } }) {
+function TradeHistoryView({ tradesState }: { tradesState: AsyncState<GameTrade[]> }) {
   if (tradesState.loading && !tradesState.data) return <LoadingSpinner />;
   const trades = tradesState.data ?? [];
 
   return (
     <div className="space-y-5">
-      <Card title="Trade history" subtitle="All simulated buy/sell orders">
+      <Card title="Trade history" subtitle="All simulated buy/sell orders (audit log)">
+        {tradesState.error && <ErrorState message={tradesState.error} onRetry={tradesState.reload} />}
         {trades.length === 0 ? (
           <EmptyState title="No trades yet" description="Execute your first simulated trade to see history here." />
         ) : (
@@ -887,7 +1229,8 @@ function TradeHistoryView({ tradesState }: { tradesState: { data: GameTrade[] | 
                   <th className="py-2.5 pr-3 text-right">Action</th>
                   <th className="py-2.5 pr-3 text-right">Qty</th>
                   <th className="py-2.5 pr-3 text-right">Price</th>
-                  <th className="py-2.5 text-right">Total</th>
+                  <th className="py-2.5 pr-3 text-right">Total</th>
+                  <th className="py-2.5 pr-3 text-right">Realized P&amp;L</th>
                   <th className="py-2.5 text-right">Date</th>
                 </tr>
               </thead>
@@ -901,7 +1244,10 @@ function TradeHistoryView({ tradesState }: { tradesState: { data: GameTrade[] | 
                     </td>
                     <td className="py-3 pr-3 text-right">{t.quantity}</td>
                     <td className="py-3 pr-3 text-right">{formatINR(t.price)}</td>
-                    <td className="py-3 text-right font-semibold text-ink">{formatINR(t.total)}</td>
+                    <td className="py-3 pr-3 text-right font-semibold text-ink">{formatINR(t.total)}</td>
+                    <td className="py-3 pr-3 text-right">
+                      {t.action === 'sell' ? formatINR(t.realized_pnl ?? '0.00') : '—'}
+                    </td>
                     <td className="py-3 text-right text-[11px] text-muted">{formatDateTime(t.executed_at)}</td>
                   </tr>
                 ))}
@@ -916,11 +1262,9 @@ function TradeHistoryView({ tradesState }: { tradesState: { data: GameTrade[] | 
 
 /* ========================= Learn Alchemy ========================= */
 
-function LearnAlchemy({ lessonsState }: { lessonsState: { data: { lessons: Lesson[] } | null; loading: boolean; error: string | null } }) {
-  if (lessonsState.loading && !lessonsState.data) return <LoadingSpinner />;
+function LearnAlchemy({ lessonsState }: { lessonsState: AsyncState<{ lessons: Lesson[] }> }) {
   const lessons = lessonsState.data?.lessons ?? [];
   const [selected, setSelected] = useState<number | string | null>(lessons[0]?.id ?? null);
-
   const active = lessons.find((l) => l.id === selected) ?? lessons[0];
 
   return (
@@ -932,47 +1276,53 @@ function LearnAlchemy({ lessonsState }: { lessonsState: { data: { lessons: Lesso
         </span>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
-        <Card title={`Lessons (${lessons.length})`} padded={false}>
-          <ul className="divide-y divide-white/[0.06]">
-            {lessons.map((lesson, i) => (
-              <li key={lesson.id}>
-                <button
-                  type="button"
-                  onClick={() => setSelected(lesson.id)}
-                  className={`w-full px-5 py-3.5 text-left transition ${
-                    active?.id === lesson.id ? 'bg-primary/10 text-primary-soft' : 'text-muted hover:bg-white/[0.04] hover:text-ink'
-                  }`}
-                >
-                  <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">Level {i + 1}</span>
-                  <span className="mt-0.5 block text-sm font-semibold text-ink">{lesson.title}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-
-        {active && (
-          <Card title={active.title} subtitle={`Topic: ${active.topic}`} icon={<BookOpen className="h-5 w-5" />}>
-            <p className="text-sm font-medium text-ink">{active.summary}</p>
-            <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-muted">{active.content}</p>
-            {active.chart_points.length > 0 && (
-              <div className="mt-5 rounded-xl border border-white/[0.06] bg-surface/40 p-3">
-                <p className="mb-2 text-[11px] font-medium text-muted">Historical example chart</p>
-                <SimpleLineChart
-                  data={active.chart_points.map((p) => ({ date: p.date, value: Number(p.close) }))}
-                  label="Historical close"
-                  money
-                  height={220}
-                />
-              </div>
-            )}
-            <div className="mt-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs leading-relaxed text-warning">
-              <strong>Caution:</strong> {active.caution || 'Past patterns do not predict future prices.'}
-            </div>
+      {lessonsState.loading && !lessonsState.data ? (
+        <LoadingSpinner />
+      ) : lessonsState.error ? (
+        <ErrorState message={lessonsState.error} onRetry={lessonsState.reload} />
+      ) : (
+        <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
+          <Card title={`Lessons (${lessons.length})`} padded={false}>
+            <ul className="divide-y divide-white/[0.06]">
+              {lessons.map((lesson, i) => (
+                <li key={lesson.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(lesson.id)}
+                    className={`w-full px-5 py-3.5 text-left transition ${
+                      active?.id === lesson.id ? 'bg-primary/10 text-primary-soft' : 'text-muted hover:bg-white/[0.04] hover:text-ink'
+                    }`}
+                  >
+                    <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">Level {i + 1}</span>
+                    <span className="mt-0.5 block text-sm font-semibold text-ink">{lesson.title}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </Card>
-        )}
-      </div>
+
+          {active && (
+            <Card title={active.title} subtitle={`Topic: ${active.topic}`} icon={<BookOpen className="h-5 w-5" />}>
+              <p className="text-sm font-medium text-ink">{active.summary}</p>
+              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-muted">{active.content}</p>
+              {active.chart_points.length > 0 && (
+                <div className="mt-5 rounded-xl border border-white/[0.06] bg-surface/40 p-3">
+                  <p className="mb-2 text-[11px] font-medium text-muted">Historical example chart</p>
+                  <SimpleLineChart
+                    data={active.chart_points.map((pt) => ({ date: pt.date, value: Number(pt.close) }))}
+                    label="Historical close"
+                    money
+                    height={220}
+                  />
+                </div>
+              )}
+              <div className="mt-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs leading-relaxed text-warning">
+                <strong>Caution:</strong> {active.caution || 'Past patterns do not predict future prices.'}
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1087,59 +1437,98 @@ function QuizzesView() {
 /* ========================= AI Assistant Chat ========================= */
 
 function ChatView({
-  chatOpen,
-  setChatOpen,
+  chatLanguage,
+  setChatLanguage,
   chatMessages,
   chatInput,
   setChatInput,
   chatSending,
   sendChat,
 }: {
-  chatOpen: boolean;
-  setChatOpen: (v: boolean) => void;
-  chatMessages: { role: 'user' | 'assistant'; content: string }[];
+  chatLanguage: LanguageCode;
+  setChatLanguage: (v: LanguageCode) => void;
+  chatMessages: Array<{ role: 'user' | 'assistant'; content: string; meta?: GameChatResponse }>;
   chatInput: string;
   setChatInput: (v: string) => void;
   chatSending: boolean;
-  sendChat: () => void;
+  sendChat: (override?: string) => void;
 }) {
   return (
-    <Modal open={chatOpen} onClose={() => setChatOpen(false)} title="AI Learning Assistant" size="lg">
-      <div className="flex flex-col h-[600px]">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+    <Card
+      title="AI Learning Assistant (Mayura + Sarvam Prism)"
+      subtitle="Educational only — never executes trades, never predicts prices, never uses real wallet funds"
+      icon={<Bot className="h-5 w-5" />}
+      action={
+        <Select
+          value={chatLanguage}
+          onChange={(e) => setChatLanguage(e.target.value as LanguageCode)}
+          options={LANGUAGES.map((l) => ({ value: l.code, label: l.label }))}
+          className="w-36"
+        />
+      }
+    >
+      <div className="flex flex-col">
+        <div className="mb-4 flex flex-wrap gap-2">
+          {CHAT_SUGGESTIONS.map((q) => (
+            <button
+              key={q}
+              type="button"
+              disabled={chatSending}
+              onClick={() => void sendChat(q)}
+              className="rounded-full border border-white/10 bg-surface/60 px-3 py-1.5 text-[11px] text-muted transition hover:border-primary/40 hover:text-ink"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex min-h-[380px] max-h-[520px] flex-col gap-4 overflow-y-auto rounded-xl border border-white/[0.06] bg-surface/40 p-4">
           {chatMessages.length === 0 ? (
-            <div className="text-center text-muted">
-              <p>Ask me about stocks, candlesticks, portfolios, or any financial concept.</p>
-              <p className="mt-2 text-[11px]">I'm an educational assistant — not a financial advisor.</p>
+            <div className="m-auto max-w-md text-center text-muted">
+              <Bot className="mx-auto mb-3 h-8 w-8 text-primary" />
+              <p className="text-sm">Ask me about stocks, portfolios, delayed data, or any financial concept.</p>
+              <p className="mt-2 text-[11px]">I&apos;m an educational assistant — not a financial advisor. Past patterns do not guarantee future prices.</p>
             </div>
           ) : (
             chatMessages.map((m, i) => (
               <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[80%] rounded-xl p-3 ${
+                <div className={`max-w-[85%] rounded-xl p-3 ${
                   m.role === 'user' ? 'bg-primary text-background' : 'bg-surface text-ink border border-white/[0.06]'
                 }`}>
                   <p className="text-sm leading-relaxed">{m.content}</p>
+                  {m.meta && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <Badge tone="info">{m.meta.generation_source}</Badge>
+                      {m.meta.intent && <Badge tone="neutral">{m.meta.intent}</Badge>}
+                      {Boolean(m.meta.translation?.applied) && <Badge tone="primary">Mayura translated</Badge>}
+                    </div>
+                  )}
                 </div>
               </div>
             ))
           )}
-          {chatSending && <div className="flex justify-center"><LoadingSpinner /></div>}
+          {chatSending && <LoadingSpinner label="Sarvam AI is thinking…" className="py-2" />}
         </div>
-        <div className="border-t border-white/[0.06] p-3">
-          <div className="flex gap-2">
-            <Input
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && sendChat()}
-              placeholder="Ask about stocks, candlesticks, portfolios..."
-              className="flex-1"
-            />
-            <Button variant="primary" loading={chatSending} onClick={sendChat} disabled={!chatInput.trim() || chatSending}>
-              Send
-            </Button>
-          </div>
+
+        <div className="mt-4 flex gap-2">
+          <Input
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !chatSending) void sendChat(); }}
+            placeholder="Ask about stocks, candlesticks, portfolios..."
+            className="flex-1"
+          />
+          <Button
+            variant="primary"
+            loading={chatSending}
+            leftIcon={<Send className="h-4 w-4" />}
+            onClick={() => void sendChat()}
+            disabled={!chatInput.trim() || chatSending}
+          >
+            Send
+          </Button>
         </div>
       </div>
-    </Modal>
+    </Card>
   );
 }

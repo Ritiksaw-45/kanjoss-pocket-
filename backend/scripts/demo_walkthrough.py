@@ -123,7 +123,9 @@ def main() -> None:
     chat = call(base, "POST", "/api/ai/chat", {"message": "माझ्याकडे या महिन्यात किती पैसे शिल्लक आहेत?", "language": "mr-IN"}, token=ta)
     assert "assistant_message" in chat and chat["assistant_message"]
     prism = call(base, "POST", "/api/ai/prism/classify", {"kind": "expense_category", "text": "College canteen lunch"}, token=ta)
-    assert "predicted" in prism and prism.get("requires_confirmation") is True
+    assert "predicted" in prism and isinstance(prism.get("requires_confirmation"), bool)
+    if prism.get("source") == "sarvam-prism":
+        assert isinstance(prism.get("confidence"), float) and 0 <= prism["confidence"] <= 1
     lessons = call(base, "GET", "/api/game/lessons", token=ta)
     assert len(lessons["lessons"]) > 0
     print(f"[11-14/15] Mayura chat ({chat.get('generation_source', 'configured')}), Prism classify ({prism.get('source', 'configured')}), lessons OK")

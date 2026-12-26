@@ -139,6 +139,25 @@ def get_market_data(symbol: str = "RELIANCE", range_key: str = "1y") -> dict[str
     return out
 
 
+def get_market_quotes(symbols: list[str], range_key: str = "1mo") -> dict[str, dict[str, Any]]:
+    """Fetch delayed/historical summaries for several symbols concurrently.
+
+    Uses the same 6-hour cache as `get_market_data` and never fabricates live
+    prices: provider failures fall back to a clearly labelled sample dataset.
+    """
+    unique = list(dict.fromkeys(s.upper().strip() for s in symbols if s and s.upper().strip() in ALLOWED_SYMBOLS))
+    if not unique:
+        return {}
+    uncached = [s for s in unique if (ALLOWED_SYMBOLS[s][0], range_key) not in _cache
+                or time.monotonic() - _cache[(ALLOWED_SYMBOLS[s][0], range_key)][0] >= CACHE_TTL_SECONDS]
+    if uncached:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(6, len(uncached))) as pool:
+            list(pool.map(lambda s: get_market_data(s, range_key), uncached))
+    return {s: _cache[(ALLOWED_SYMBOLS[s][0], range_key)][1] for s in unique
+            if (ALLOWED_SYMBOLS[s][0], range_key) in _cache}
+
+
 def get_market_summary_fast() -> dict[str, Any]:
     """Dashboard teaser: uses cached real history or a clearly labelled sample, never blocks on network."""
     cached = next(iter(_cache.values()), None)

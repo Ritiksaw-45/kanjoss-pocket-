@@ -67,6 +67,7 @@ import type {
   GameTrade,
   WatchlistItem,
   MarketSearchResult,
+  MarketQuote,
   GameChatRequest,
   GameChatResponse,
   GameTranslateRequest,
@@ -369,8 +370,12 @@ export const api = {
   initGameAccount: (body?: { force_reinit?: boolean }) =>
     request<GameAccount>('/api/game/account/initialize', { method: 'POST', body: body ?? {} }),
   expensePlanCheck: () => request<ExpensePlanCheck>('/api/game/expense-plan-check'),
+  acknowledgeExpensePlanChange: () =>
+    request<{ expense_plan_version: number; game_reset: boolean; is_virtual: boolean }>(
+      '/api/game/expense-plan/ack', { method: 'POST', body: {} },
+    ),
   getHoldings: () => request<GameHolding[]>('/api/game/holdings'),
-  getPortfolioExtended: () => request<PortfolioExtended>('/api/game/portfolio'),
+  getPortfolioExtended: () => request<PortfolioExtended>('/api/game/portfolio/extended'),
   buyStock: (body: { symbol: string; action: GameAction; quantity: string; idempotency_key?: string }) =>
     request<PortfolioExtended>('/api/game/trade/buy', { method: 'POST', body }),
   sellStock: (body: { symbol: string; action: GameAction; quantity: string; idempotency_key?: string }) =>
@@ -385,6 +390,8 @@ export const api = {
   getMarketSymbols: () => request<MarketSearchResult[]>('/api/game/market/symbols'),
   searchMarketSymbols: (q: string) =>
     request<MarketSearchResult[]>(`/api/game/market/search${qs({ q })}`),
+  getMarketQuotes: (symbols?: string[]) =>
+    request<MarketQuote[]>(`/api/game/market/quotes${qs({ symbols: symbols?.join(',') })}`),
   resetGame: (body: { confirm: boolean }) =>
     request<PortfolioExtended>('/api/game/reset', { method: 'POST', body }),
   gameChat: (body: GameChatRequest) =>

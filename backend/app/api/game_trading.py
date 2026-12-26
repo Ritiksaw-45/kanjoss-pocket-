@@ -14,6 +14,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import ensure_owner, log_action
@@ -44,12 +45,13 @@ from app.schemas.models import (
     GameTradeCreate,
     GameTradeOut,
     GameTranslateRequest,
+    MarketQuote,
     MarketSearchResult,
     PortfolioExtendedOut,
     WatchlistAdd,
     WatchlistOut,
 )
-from app.services.market_data import ALLOWED_SYMBOLS, get_market_data, get_market_summary_fast
+from app.services.market_data import ALLOWED_SYMBOLS, get_market_data, get_market_quotes
 
 router = APIRouter(prefix="/api/game", tags=["invest-and-learn"])
 
@@ -66,11 +68,21 @@ def _reference() -> str:
 
 def _get_or_create_settings(db: Session, user_id: int) -> GameSettings:
     s = db.scalar(select(GameSettings).where(GameSettings.user_id == user_id))
-    if s is None:
-        s = GameSettings(user_id=user_id)
-        db.add(s)
-        db.flush()
-    return s
+    if s is not None:
+        return s
+    # Concurrent first-load requests can both miss the row; use a savepoint so a
+    # losing insert rolls back cleanly and we return the row created by the winner.
+    candidate = GameSettings(user_id=user_id)
+    try:
+        with db.begin_nested():
+            db.add(candidate)
+            db.flush()
+        return candidate
+    except IntegrityError:
+        s = db.scalar(select(GameSettings).where(GameSettings.user_id == user_id))
+        if s is None:
+            raise
+        return s
 
 
 def _bump_expense_plan_version(db: Session, user_id: int) -> int:
@@ -92,8 +104,30 @@ def _get_holdings_map(db: Session, user_id: int) -> dict[str, GameHolding]:
     return {h.symbol: h for h in rows}
 
 
-def _holding_out(h: GameHolding, latest_price: Decimal | None = None) -> GameHoldingOut:
-    price = latest_price if latest_price is not None else h.current_price
+def _quote_info_from_data(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the latest delayed/historical close + metadata, never zeroing missing prices."""
+    points = data.get("points") or []
+    last = points[-1] if points else None
+    return {
+        "price": Decimal(str(last["close"])) if last else None,
+        "previous_close": Decimal(str(points[-2]["close"])) if len(points) > 1 else None,
+        "as_of": last.get("date") if last else None,
+        "is_sample": bool(data.get("is_sample")),
+        "data_source": data.get("data_source"),
+        "data_error": data.get("data_error"),
+        "change_pct": data.get("change_pct"),
+    }
+
+
+def _price_info(symbol: str) -> dict[str, Any]:
+    return _quote_info_from_data(get_market_data(symbol, "1mo"))
+
+
+def _holding_out(h: GameHolding, info: dict[str, Any] | None = None) -> GameHoldingOut:
+    info = info or {}
+    latest = info.get("price")
+    # If market data has no points, keep the last execution price and clearly flag it.
+    price = latest if latest is not None else Decimal(str(h.current_price))
     current_value = q2(Decimal(str(h.quantity)) * price)
     invested = q2(h.invested)
     unrealized_pnl = q2(current_value - invested)
@@ -108,6 +142,9 @@ def _holding_out(h: GameHolding, latest_price: Decimal | None = None) -> GameHol
         current_value=current_value,
         unrealized_pnl=unrealized_pnl,
         unrealized_pnl_pct=pnl_pct,
+        price_date=info.get("as_of"),
+        price_is_sample=bool(info.get("is_sample", False)),
+        price_error=info.get("data_error"),
     )
 
 
@@ -120,6 +157,7 @@ def _trade_out(t: GameTrade) -> GameTradeOut:
         quantity=t.quantity,
         price=t.price,
         total=t.total,
+        realized_pnl=q2(t.realized_pnl or ZERO),
         executed_at=t.executed_at,
     )
 
@@ -147,12 +185,11 @@ def _portfolio_snapshot(db: Session, user_id: int, cash: Decimal, holdings_value
         ))
 
 
-def _latest_price_for_symbol(symbol: str) -> Decimal:
-    data = get_market_data(symbol, "1mo")
-    points = data.get("points") or []
-    if points:
-        return Decimal(str(points[-1]["close"]))
-    return ZERO
+def _buy_or_sell_price(symbol: str) -> Decimal:
+    info = _price_info(symbol)
+    if info["price"] is None:
+        raise HTTPException(status_code=402, detail=f"No market data available for {symbol}.")
+    return info["price"]
 
 
 # ---------------------------------------------------------------------------
@@ -300,6 +337,21 @@ def expense_plan_check(current_user: User = Depends(get_current_user), db: Sessi
     )
 
 
+@router.post("/expense-plan/ack")
+def acknowledge_expense_plan_change(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """User chose 'Keep Existing Game': acknowledge the version without resetting."""
+    settings = _get_or_create_settings(db, current_user.id)
+    version = settings.expense_plan_version or 0
+    settings.last_plan_version_seen = version
+    settings.updated_at = _utcnow()
+    db.add(settings)
+    db.commit()
+    return {"expense_plan_version": version, "game_reset": False, "is_virtual": True}
+
+
 # ---------------------------------------------------------------------------
 # Holdings & portfolio
 # ---------------------------------------------------------------------------
@@ -308,15 +360,16 @@ def expense_plan_check(current_user: User = Depends(get_current_user), db: Sessi
 def get_holdings(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Return current holdings with latest available (delayed) prices."""
     holdings = _get_holdings_map(db, current_user.id)
+    market = get_market_quotes(list(holdings.keys()), "1mo")
+    info_by_symbol = {s: _quote_info_from_data(d) for s, d in market.items()}
     out: list[GameHoldingOut] = []
     for symbol, h in holdings.items():
-        latest = _latest_price_for_symbol(symbol)
-        out.append(_holding_out(h, latest))
+        out.append(_holding_out(h, info_by_symbol.get(symbol)))
     out.sort(key=lambda x: x.symbol)
     return out
 
 
-@router.get("/portfolio", response_model=PortfolioExtendedOut)
+@router.get("/portfolio/extended", response_model=PortfolioExtendedOut)
 def game_portfolio(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Extended portfolio with realized/unrealized P&L and recent trades."""
     account = _get_account(db, current_user.id)
@@ -324,29 +377,30 @@ def game_portfolio(current_user: User = Depends(get_current_user), db: Session =
         return _initialize_and_portfolio(current_user, db)
 
     holdings = _get_holdings_map(db, current_user.id)
+    market = get_market_quotes(list(holdings.keys()), "1mo")
+    info_by_symbol = {s: _quote_info_from_data(d) for s, d in market.items()}
     holding_outs: list[GameHoldingOut] = []
     holdings_value = ZERO
     invested_total = ZERO
     unrealized_total = ZERO
 
     for symbol, h in holdings.items():
-        latest = _latest_price_for_symbol(symbol)
-        h_out = _holding_out(h, latest)
+        h_out = _holding_out(h, info_by_symbol.get(symbol))
         holding_outs.append(h_out)
         holdings_value = q2(holdings_value + h_out.current_value)
         invested_total = q2(invested_total + h_out.invested)
         unrealized_total = q2(unrealized_total + h_out.unrealized_pnl)
+    holding_outs.sort(key=lambda x: x.symbol)
 
     trades = db.scalars(
         select(GameTrade).where(GameTrade.user_id == current_user.id)
         .order_by(GameTrade.executed_at.desc()).limit(50)
     ).all()
-    # Realized P&L: sum of (sale_price - avg_cost_at_time) * quantity for sells.
-    # We approximate using the trade price vs current avg price as a simple realized measure.
-    realized_total = ZERO
-    for t in trades:
-        if t.action == "sell":
-            realized_total = q2(realized_total + t.total)
+    # Realized P&L is stored on each sell trade as (sale_price - avg_cost) * quantity.
+    realized_rows = db.scalars(
+        select(GameTrade.realized_pnl).where(GameTrade.user_id == current_user.id)
+    ).all()
+    realized_total = q2(sum((Decimal(str(v or ZERO)) for v in realized_rows), ZERO))
 
     cash = q2(account.cash)
     total_value = q2(cash + holdings_value)
@@ -375,12 +429,23 @@ def _initialize_and_portfolio(current_user: User, db: Session) -> PortfolioExten
     rem = remaining_money(db, current_user.id)
     available = q2(rem["available_after_commitments"])
     settings = _get_or_create_settings(db, current_user.id)
-    account = GameAccount(
-        user_id=current_user.id, cash=available, starting_balance=available,
-        remaining_money_at_init=available, expense_plan_version=settings.expense_plan_version or 0,
-        game_initialized=True, initialized_at=_utcnow(), last_plan_check=_utcnow(), is_active=True,
-    )
-    db.add(account)
+    account = _get_account(db, current_user.id)
+    if account is None:
+        account = GameAccount(
+            user_id=current_user.id, cash=available, starting_balance=available,
+            remaining_money_at_init=available, expense_plan_version=settings.expense_plan_version or 0,
+            game_initialized=True, initialized_at=_utcnow(), last_plan_check=_utcnow(), is_active=True,
+        )
+        db.add(account)
+    else:
+        account.cash = available
+        account.starting_balance = available
+        account.remaining_money_at_init = available
+        account.expense_plan_version = settings.expense_plan_version or 0
+        account.game_initialized = True
+        account.initialized_at = _utcnow()
+        account.last_plan_check = _utcnow()
+        db.add(account)
     settings.game_initialized = True
     settings.game_balance_initialized_from = available
     settings.last_plan_version_seen = settings.expense_plan_version or 0
@@ -414,11 +479,7 @@ def buy_stock(
     if quantity <= ZERO:
         raise HTTPException(status_code=400, detail="Quantity must be greater than zero.")
 
-    market = get_market_data(symbol, "1mo")
-    points = market.get("points") or []
-    if not points:
-        raise HTTPException(status_code=402, detail="No market data available for this symbol.")
-    price = Decimal(str(points[-1]["close"]))
+    price = _buy_or_sell_price(symbol)
     total = q2(price * quantity)
 
     if payload.idempotency_key:
@@ -456,7 +517,7 @@ def buy_stock(
 
         trade = GameTrade(
             user_id=current_user.id, reference=_reference(), symbol=symbol, action="buy",
-            quantity=quantity, price=price, total=total,
+            quantity=quantity, price=price, total=total, realized_pnl=ZERO,
             idempotency_key=payload.idempotency_key, executed_at=_utcnow(),
         )
         db.add(trade)
@@ -482,11 +543,7 @@ def sell_stock(
     if quantity <= ZERO:
         raise HTTPException(status_code=400, detail="Quantity must be greater than zero.")
 
-    market = get_market_data(symbol, "1mo")
-    points = market.get("points") or []
-    if not points:
-        raise HTTPException(status_code=402, detail="No market data available for this symbol.")
-    price = Decimal(str(points[-1]["close"]))
+    price = _buy_or_sell_price(symbol)
     total = q2(price * quantity)
 
     if payload.idempotency_key:
@@ -522,7 +579,7 @@ def sell_stock(
 
         trade = GameTrade(
             user_id=current_user.id, reference=_reference(), symbol=symbol, action="sell",
-            quantity=quantity, price=price, total=total,
+            quantity=quantity, price=price, total=total, realized_pnl=realized_on_sell,
             idempotency_key=payload.idempotency_key, executed_at=_utcnow(),
         )
         db.add(trade)
@@ -622,6 +679,46 @@ def search_market_symbols(q: str = Query(default="", min_length=1, max_length=20
     return out
 
 
+@router.get("/market/quotes", response_model=list[MarketQuote])
+def market_quotes(symbols: str = Query(default="", max_length=300)):
+    """Bulk delayed/historical quotes with timestamps and error/status flags.
+
+    Accepts a comma-separated list of allowed NSE/BSE symbols (empty = all).
+    Never returns fabricated live prices: sample fallback is clearly labelled
+    with `is_sample=True` and `data_error`.
+    """
+    requested = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    selected = requested if requested else list(ALLOWED_SYMBOLS.keys())
+    selected = [s for s in dict.fromkeys(selected) if s in ALLOWED_SYMBOLS][:20]
+    market = get_market_quotes(selected, "1mo")
+    out: list[MarketQuote] = []
+    for symbol in selected:
+        yahoo, name = ALLOWED_SYMBOLS[symbol]
+        info = _quote_info_from_data(market[symbol]) if symbol in market else {}
+        price = info.get("price")
+        prev = info.get("previous_close")
+        change = q2(price - prev) if price is not None and prev is not None else None
+        change_pct = (
+            round(float((change / prev) * Decimal("100")), 2)
+            if change is not None and prev and prev > ZERO else None
+        )
+        out.append(MarketQuote(
+            symbol=symbol,
+            name=name,
+            exchange="NSE" if ".NS" in yahoo else "BSE",
+            price=price,
+            previous_close=prev,
+            change=change,
+            change_pct=change_pct,
+            as_of=info.get("as_of"),
+            delayed=True,
+            is_sample=bool(info.get("is_sample", False)),
+            data_source=info.get("data_source"),
+            data_error=info.get("data_error"),
+        ))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Reset
 # ---------------------------------------------------------------------------
@@ -681,27 +778,16 @@ def game_chat(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Financial learning chatbot inside Invest & Learn.
+    """Game-only financial learning chatbot inside Invest & Learn.
 
-    Uses the existing Mayura/Prism assistant pipeline.  Free-form questions
-    and guided decision-tree conversations are both supported.  The assistant
-    is educational only — it never executes trades.
+    Decision tree: Mayura source translation → Sarvam Prism intent + advice
+    guardrail → Python-computed verified game facts → Sarvam 105B grounded
+    explanation → Mayura target translation.  Educational only; never trades.
     """
-    from app.ai.assistant import respond as assistant_respond
+    from app.ai.game_tutor import respond as game_respond
 
-    result = assistant_respond(db, current_user.id, payload.message, payload.language)
-    return GameChatResponse(
-        user_message=result["user_message"],
-        assistant_message=result["assistant_message"],
-        english_answer=result.get("english_answer"),
-        language=result["language"],
-        detected_language=result.get("detected_language", payload.language),
-        intent=result.get("intent", "other"),
-        translation=result.get("translation", {}),
-        generation_source=result.get("generation_source", "deterministic_grounded"),
-        generation_error=result.get("generation_error"),
-        computed_facts=result.get("computed_facts"),
-    )
+    result = game_respond(db, current_user.id, payload.message, payload.language)
+    return GameChatResponse(**result)
 
 
 @router.post("/chat/translate")
@@ -737,4 +823,5 @@ def bump_expense_plan_version_endpoint(
     Increments the expense-plan version so the game can detect the change
     on next launch."""
     new_version = _bump_expense_plan_version(db, current_user.id)
+    db.commit()
     return {"expense_plan_version": new_version, "is_virtual": True}

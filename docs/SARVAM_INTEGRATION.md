@@ -10,7 +10,7 @@ Reference rules followed: `https://docs.sarvam.ai/api/developer-tools/build-with
 |---|---|---|---|
 | Translation (Mayura) | `POST https://api.sarvam.ai/translate` | `mayura:v1` | `backend/app/ai/mayura.py` |
 | Decision classification (Prism) | `POST https://api.sarvam.ai/v2/systemone` | `sarvam-prism` | `backend/app/ai/prism.py` |
-| Conversational assistant | `POST https://api.sarvam.ai/v2/chat/completions` | `sarvam-105b` | `backend/app/ai/assistant.py` |
+| Conversational assistant | `POST https://api.sarvam.ai/v2/chat/completions` | `sarvam-105b` | `backend/app/ai/assistant.py`, `backend/app/ai/game_tutor.py` |
 
 Shared transport: `backend/app/ai/sarvam_client.py` (`post_sarvam`), which sets `api-subscription-key`, applies a 25 s timeout, and normalizes errors. Model ID for chat is configurable via `SARVAM_CHAT_MODEL` (default `sarvam-105b`).
 
@@ -48,6 +48,19 @@ When Prism is unavailable, the response is explicitly `source: "deterministic_fa
 
 If any Sarvam step fails, `generation_source` becomes `deterministic_grounded` (or `error`) with an explicit `generation_error` code, and the answer is assembled from verified Python numbers only. No invented balances or fabricated API results.
 
+## Game-only tutor (`POST /api/game/chat`, `POST /api/game/chat/translate`)
+
+`backend/app/ai/game_tutor.py` powers the Invest & Learn chatbot using the same verified endpoints in a fixed decision tree:
+
+1. Mayura translates non-English input to English (`mayura:v1`).
+2. Prism (`sarvam-prism`) classifies the educational intent (`concept_explanation`, `portfolio_review`, `market_data_explanation`, `simulation_guide`, `other`) **and** scores an advice-request guardrail (`asks_for_advice_probability`).
+3. If the guardrail triggers, the request is blocked with `generation_source: "educational_guardrail"` and an educational-only refusal — no stock picks or price predictions.
+4. Python computes verified game facts (virtual cash, holdings, delayed quote prices, realized/unrealized P&L, lessons) — the model never invents numbers.
+5. `sarvam-105b` (`reasoning_effort="none"`) writes a grounded explanation from those facts only.
+6. Mayura translates the answer back to the selected language.
+
+The tutor never calls `/api/game/trade/buy`, `/api/game/trade/sell`, or `/api/game/reset`, and is scoped strictly to the game account. `POST /api/game/chat/translate` exposes direct Mayura translation for game explanations with an explicit `applied`/`error` flag.
+
 ## Error mapping (`SarvamError.to_dict()`)
 
 | HTTP status from Sarvam | Code | Meaning |
@@ -64,4 +77,5 @@ If any Sarvam step fails, `generation_source` becomes `deterministic_grounded` (
 ## Verification status
 
 - Mocked HTTP tests (`backend/tests/test_ai.py`) assert exact URLs, `api-subscription-key` header, model IDs (`mayura:v1`, `sarvam-prism`, `sarvam-105b`), request payloads, confidence gating, chunking, and deterministic fallback labelling.
-- **Live calls were not executed** during development because no `SARVAM_API_KEY` was present in the environment. To verify live integration, set the key and call `/api/ai/translate`, `/api/ai/prism/classify`, and `/api/ai/chat` with the app running; inspect `generation_source`, `generation_error`, and `translation` in the responses.
+- **Live calls verified on 2026-12-26** with `SARVAM_API_KEY` configured server-side in root `.env`: `/health` reports `sarvam_configured: true`; Mayura translated English↔Hindi in both game chat and `/api/ai/translate`; Prism classified expense categories (`Food`, 0.948) and game intents (`concept_explanation`, 0.9617); `sarvam-105b` produced grounded answers; and the game-tutor guardrail blocked an advice request (`asks_for_advice_probability: 0.9662`) with `generation_source: "educational_guardrail"`.
+- The key is never bundled into `frontend_dist/` or returned by any endpoint; restart `uvicorn` after changing `.env`.

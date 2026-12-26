@@ -514,6 +514,7 @@ class GameTrade(Base):
     quantity: Mapped[object] = mapped_column(Money, nullable=False)
     price: Mapped[object] = mapped_column(Money, nullable=False)
     total: Mapped[object] = mapped_column(Money, nullable=False)
+    realized_pnl: Mapped[object] = mapped_column(Money, default=0, nullable=False)
     idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True, unique=True, index=True)
     executed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 

@@ -13,6 +13,7 @@ from app.database.base import q2
 from app.financial.engine import get_preferences, pocket_strength, record_pocket_history
 from app.models.entities import (
     AIConversation, AIMessage, AuditLog, Budget, BudgetCategory, Category,
+    GameAccount, GameHolding, GamePortfolioSnapshot, GameSettings, GameTrade, GameWatchlist,
     GoalContribution, LearningProgress, MLModelArtifact, Notification, PlannedPayment,
     PocketStrengthHistory, QuizAttempt, SavingsGoal, Transaction, User,
     UserPreference, VirtualGameHistory, VirtualGameSession, VirtualPortfolio, WalletAccount,
@@ -90,6 +91,7 @@ def _clear_user_data(db: Session, user_id: int) -> None:
         VirtualGameHistory, VirtualGameSession, VirtualPortfolio, PocketStrengthHistory,
         GoalContribution, SavingsGoal, PlannedPayment, BudgetCategory, Budget,
         Transaction, Category, UserPreference, WalletAccount, MLModelArtifact,
+        GameAccount, GameSettings, GameHolding, GameTrade, GameWatchlist, GamePortfolioSnapshot,
     ):
         db.query(model).filter(model.user_id == user_id).delete(synchronize_session="fetch")
     db.commit()

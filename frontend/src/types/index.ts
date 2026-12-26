@@ -793,6 +793,9 @@ export interface GameHolding {
   current_value: Money;
   unrealized_pnl: Money;
   unrealized_pnl_pct: number;
+  price_date?: string | null;
+  price_is_sample?: boolean;
+  price_error?: string | null;
 }
 
 export interface GameTrade {
@@ -803,6 +806,7 @@ export interface GameTrade {
   quantity: Money;
   price: Money;
   total: Money;
+  realized_pnl?: Money;
   executed_at: string;
 }
 
@@ -843,6 +847,22 @@ export interface MarketSearchResult {
   currency: string;
 }
 
+export interface MarketQuote {
+  symbol: string;
+  name: string;
+  exchange: string;
+  currency: string;
+  price: Money | null;
+  previous_close: Money | null;
+  change: Money | null;
+  change_pct: number | null;
+  as_of: string | null;
+  delayed: boolean;
+  is_sample: boolean;
+  data_source: string | null;
+  data_error: string | null;
+}
+
 export interface GameChatRequest {
   message: string;
   language: LanguageCode;
@@ -860,6 +880,7 @@ export interface GameChatResponse {
   generation_source: string;
   generation_error: Record<string, unknown> | null;
   computed_facts: Record<string, unknown> | null;
+  decision_tree?: Record<string, unknown> | null;
 }
 
 export interface GameTranslateRequest {

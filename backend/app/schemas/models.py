@@ -389,6 +389,9 @@ class GameHoldingOut(BaseModel):
     current_value: Decimal
     unrealized_pnl: Decimal
     unrealized_pnl_pct: float
+    price_date: str | None = None
+    price_is_sample: bool = False
+    price_error: str | None = None
 
 
 class GameTradeCreate(BaseModel):
@@ -411,6 +414,7 @@ class GameTradeOut(BaseModel):
     quantity: Decimal
     price: Decimal
     total: Decimal
+    realized_pnl: Decimal = Decimal("0.00")
     executed_at: datetime
 
 
@@ -468,6 +472,22 @@ class MarketSearchResult(BaseModel):
     currency: str = "INR"
 
 
+class MarketQuote(BaseModel):
+    symbol: str
+    name: str
+    exchange: str
+    currency: str = "INR"
+    price: Decimal | None = None
+    previous_close: Decimal | None = None
+    change: Decimal | None = None
+    change_pct: float | None = None
+    as_of: str | None = None
+    delayed: bool = True
+    is_sample: bool = False
+    data_source: str | None = None
+    data_error: str | None = None
+
+
 # ---------- Game Chatbot ----------
 class GameChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
@@ -493,6 +513,7 @@ class GameChatResponse(BaseModel):
     generation_source: str
     generation_error: dict[str, Any] | None
     computed_facts: dict[str, Any] | None
+    decision_tree: dict[str, Any] | None = None
 
 
 class GameTranslateRequest(BaseModel):

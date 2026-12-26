@@ -12,7 +12,7 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 - Rate limits: general API `RATE_LIMIT_PER_MINUTE` (default 120/min), AI endpoints `AI_RATE_LIMIT_PER_MINUTE` (default 30/min).
 - Exact request/response JSON shapes are specified in [API_CONTRACT.md](API_CONTRACT.md).
 
-## All 75 `/api` endpoints (plus `/health`)
+## All 94 `/api` endpoints (plus `/health`)
 
 | Method | Path | Tag |
 |---|---|---|
@@ -62,6 +62,25 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 | POST | `/api/savings-goals/{goal_id}/contributions` | savings |
 | GET | `/api/savings-goals/{goal_id}/history` | savings |
 | POST | `/api/savings-goals/simulate` | savings |
+| GET | `/api/game/account` | invest-and-learn |
+| POST | `/api/game/account/initialize` | invest-and-learn |
+| GET | `/api/game/expense-plan-check` | invest-and-learn |
+| POST | `/api/game/expense-plan/ack` | invest-and-learn |
+| POST | `/api/game/expense-plan/version/bump` | invest-and-learn |
+| GET | `/api/game/holdings` | invest-and-learn |
+| GET | `/api/game/portfolio/extended` | invest-and-learn |
+| POST | `/api/game/trade/buy` | invest-and-learn |
+| POST | `/api/game/trade/sell` | invest-and-learn |
+| GET | `/api/game/trades` | invest-and-learn |
+| GET | `/api/game/watchlist` | invest-and-learn |
+| POST | `/api/game/watchlist` | invest-and-learn |
+| DELETE | `/api/game/watchlist/{symbol}` | invest-and-learn |
+| GET | `/api/game/market/symbols` | invest-and-learn |
+| GET | `/api/game/market/search` | invest-and-learn |
+| GET | `/api/game/market/quotes` | invest-and-learn |
+| POST | `/api/game/reset` | invest-and-learn |
+| POST | `/api/game/chat` | invest-and-learn |
+| POST | `/api/game/chat/translate` | invest-and-learn |
 | GET | `/api/game/market` | invest-and-learn |
 | GET | `/api/game/portfolio` | invest-and-learn |
 | POST | `/api/game/portfolio/decision` | invest-and-learn |
@@ -102,9 +121,12 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 - `GET /api/payments/requests`: `status=pending|accepted|declined|cancelled`
 - `GET /api/remaining-money`: `days=<int>`
 - `GET /api/game/market`: `symbol`, `range` (e.g. `1mo`, `1y`)
+- `GET /api/game/market/search`: `q` (symbol or company name substring)
+- `GET /api/game/market/quotes`: `symbols` (comma-separated NSE/BSE symbols; empty = all)
+- `GET /api/game/trades`: `limit` (1–200)
 - `GET /api/reports/monthly`: `month=YYYY-MM`
 - `GET /api/reports/export`: `format=csv|json`
 
 ## Database
 
-29 app tables (28 PRD tables + `ml_model_artifacts`) defined in `backend/app/models/entities.py`, managed by Alembic (`797cb2da8f90_initial_schema_20_tables.py` → `b41e9c2a7d31_add_ml_model_artifacts.py` → `c3f8b1a9d402_add_qr_payments.py` → `d4e5f6a7b8c9_add_wallet_accounts.py`). SQLite is the local fallback; PostgreSQL works by setting `DATABASE_URL=postgresql+psycopg://...`. See [QR_PAYMENTS.md](QR_PAYMENTS.md) for the simulated payment engine.
+35 app tables (28 PRD tables + `ml_model_artifacts` + 6 `game_*` tables) defined in `backend/app/models/entities.py`, managed by Alembic (`797cb2da8f90_initial_schema_20_tables.py` → `b41e9c2a7d31_add_ml_model_artifacts.py` → `c3f8b1a9d402_add_qr_payments.py` → `d4e5f6a7b8c9_add_wallet_accounts.py` → `e5f6a7b8c9d0_add_game_trading.py` → `f6a7b8c9d0e1_add_game_trade_realized_pnl.py`). SQLite is the local fallback; PostgreSQL works by setting `DATABASE_URL=postgresql+psycopg://...`. See [QR_PAYMENTS.md](QR_PAYMENTS.md) for the simulated payment engine and [README.md](../README.md) for the virtual stock game.

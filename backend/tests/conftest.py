@@ -94,6 +94,8 @@ class FakeHTTPResponse:
     def __init__(self, body, status_code=200):
         self._body = body
         self.status_code = status_code
+        self.headers = {}
+        self.text = "" if isinstance(body, dict) else str(body)
 
     def json(self):
         return self._body
@@ -101,21 +103,31 @@ class FakeHTTPResponse:
 
 @pytest.fixture()
 def sarvam_calls(monkeypatch):
-    """Intercept ONLY outbound Sarvam POSTs; pass TestClient's local requests through."""
+    """Intercept ONLY outbound Sarvam POSTs (SDK + httpx); pass local TestClient requests through."""
     import httpx
     from app.ai.sarvam_client import SARVAM_BASE
 
     calls = []
     responses = []
     original_post = httpx.Client.post
+    original_request = httpx.Client.request
 
-    def fake_post(self, url, *args, **kwargs):
-        if not str(url).startswith(SARVAM_BASE):
-            return original_post(self, url, *args, **kwargs)
+    def _record(self, url, *args, **kwargs):
         calls.append({"url": str(url), "headers": kwargs.get("headers", {}), "json": kwargs.get("json")})
         if responses:
             return responses.pop(0)
         return FakeHTTPResponse({})
 
+    def fake_post(self, url, *args, **kwargs):
+        if not str(url).startswith(SARVAM_BASE):
+            return original_post(self, url, *args, **kwargs)
+        return _record(self, url, *args, **kwargs)
+
+    def fake_request(self, method, url, *args, **kwargs):
+        if not str(url).startswith(SARVAM_BASE):
+            return original_request(self, method, url, *args, **kwargs)
+        return _record(self, url, *args, **kwargs)
+
     monkeypatch.setattr("httpx.Client.post", fake_post)
+    monkeypatch.setattr("httpx.Client.request", fake_request)
     return {"calls": calls, "responses": responses}

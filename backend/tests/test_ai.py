@@ -78,11 +78,12 @@ def test_mayura_pivot_and_error_mapping(client, user_headers, sarvam_calls, monk
 def test_prism_exact_request_and_confidence_threshold(client, user_headers, sarvam_calls):
     h, _ = user_headers
     sarvam_calls["responses"].append(FakeHTTPResponse({
+        "model": "sarvam-prism",
         "answers": {"category": {
             "type": "choice", "choice": "Food", "confidence": 0.91,
             "probabilities": {"Food": 0.91, "Travel": 0.03, "Education": 0.02, "Shopping": 0.02, "Entertainment": 0.01, "Other": 0.01},
         }},
-        "usage": {"tokens": 12},
+        "usage": {"input_tokens": 12, "output_tokens": 0},
     }))
     res = client.post("/api/ai/prism/classify", headers=h, json={
         "kind": "expense_category", "text": "Bought lunch at canteen"
@@ -101,17 +102,21 @@ def test_prism_exact_request_and_confidence_threshold(client, user_headers, sarv
 
     # Low confidence requires user confirmation.
     sarvam_calls["responses"].append(FakeHTTPResponse({
+        "model": "sarvam-prism",
         "answers": {"category": {
             "type": "choice", "choice": "Other", "confidence": 0.4,
             "probabilities": {"Food": 0.2, "Travel": 0.1, "Education": 0.1, "Shopping": 0.1, "Entertainment": 0.1, "Other": 0.4},
-        }}
+        }},
+        "usage": {"input_tokens": 12, "output_tokens": 0},
     }))
     low = client.post("/api/ai/prism/classify", headers=h, json={"kind": "expense_category", "text": "Misc item"}).json()
     assert low["requires_confirmation"] is True
 
     # Invalid probabilities must reject the Prism response and label fallback explicitly.
     sarvam_calls["responses"].append(FakeHTTPResponse({
-        "answers": {"category": {"type": "choice", "choice": "Food", "probabilities": {"Food": 0.5}}}
+        "model": "sarvam-prism",
+        "answers": {"category": {"type": "choice", "choice": "Food", "confidence": 0.5, "probabilities": {"Food": 0.5}}},
+        "usage": {"input_tokens": 12, "output_tokens": 0},
     }))
     bad = client.post("/api/ai/prism/classify", headers=h, json={"kind": "expense_category", "text": "Lunch"}).json()
     assert bad["source"] == "deterministic_fallback"
@@ -132,7 +137,11 @@ def test_ai_chat_real_multilingual_pipeline_uses_verified_facts(client, user_hea
     # Mock Mayura in (hi->en), Sarvam chat, Mayura out (en->mr).
     sarvam_calls["responses"].extend([
         FakeHTTPResponse({"translated_text": "How much money do I have?", "source_language_code": "hi-IN"}),
-        FakeHTTPResponse({"choices": [{"message": {"role": "assistant", "content": "Your tracked wallet balance is ₹7000.00."}}]}),
+        FakeHTTPResponse({
+            "id": "chatcmpl-test", "created": 1766784000, "model": "sarvam-105b", "object": "chat.completion",
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Your tracked wallet balance is ₹7000.00."}}],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 20, "total_tokens": 60},
+        }),
         FakeHTTPResponse({"translated_text": "आपला tracked wallet शिल्लक ₹7000.00 आहे.", "source_language_code": "en-IN"}),
     ])
     res = client.post("/api/ai/chat", headers=h, json={
