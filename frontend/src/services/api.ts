@@ -9,6 +9,7 @@ import type {
   Contribution,
   DashboardAnalyticsResponse,
   DashboardResponse,
+  DemoAccountsResponse,
   DemoResetResponse,
   Difficulty,
   GameSession,
@@ -23,13 +24,24 @@ import type {
   Notification,
   OkResponse,
   Payment,
+  PaymentConfirmResponse,
+  PaymentHistoryResponse,
+  PaymentInitiateRequest,
+  PaymentInitiateResponse,
   PaymentInput,
+  PaymentLookupResponse,
+  PaymentMeResponse,
+  PaymentReceipt,
+  PaymentRequestRecord,
+  PaymentRequestsResponse,
   PaymentsResponse,
   Portfolio,
   PocketStrength,
   PocketStrengthBreakdown,
   PrismKind,
   PrismResponse,
+  QRPayloadResponse,
+  QRScanResponse,
   Quiz,
   QuizAttemptResponse,
   RemainingMoney,
@@ -259,6 +271,31 @@ export const api = {
       transaction: Transaction | null;
       reserve_released: string;
     }>(`/api/payments/${id}/mark-paid`, { method: 'POST', body: { create_transaction: createTransaction } }),
+
+  /* ---------------- QR / P2P Payments (simulated) ---------------- */
+  getPaymentProfile: () => request<PaymentMeResponse>('/api/payments/me'),
+  getMyQR: () => request<QRPayloadResponse>('/api/payments/qr/me'),
+  generateMyQR: () => request<QRPayloadResponse>('/api/payments/qr/generate', { method: 'POST', body: {} }),
+  revokeMyQR: () => request<{ revoked: boolean }>('/api/payments/qr/revoke', { method: 'POST', body: {} }),
+  scanQR: (body: { qr_payload: string }) =>
+    request<QRScanResponse>('/api/payments/qr/scan', { method: 'POST', body }),
+  lookupPaymentUser: (body: { phone_number: string; country_code?: string }) =>
+    request<PaymentLookupResponse>('/api/payments/lookup-user', { method: 'POST', body }),
+  initiatePayment: (body: PaymentInitiateRequest) =>
+    request<PaymentInitiateResponse>('/api/payments/initiate', { method: 'POST', body }),
+  confirmPayment: (body: { transaction_id: number | string; idempotency_key?: string }) =>
+    request<PaymentConfirmResponse>('/api/payments/confirm', { method: 'POST', body }),
+  getPaymentHistory: () => request<PaymentHistoryResponse>('/api/payments/history'),
+  getPaymentRequests: (status?: string) =>
+    request<PaymentRequestsResponse>(`/api/payments/requests${qs({ status })}`),
+  getPaymentReceipt: (transactionId: number | string) =>
+    request<PaymentReceipt>(`/api/payments/${transactionId}`),
+  createPaymentRequest: (body: { receiver_id?: number | string; phone_number?: string; amount: string; description?: string }) =>
+    request<PaymentRequestRecord>('/api/payments/request', { method: 'POST', body }),
+  acceptPaymentRequest: (id: number | string) =>
+    request<PaymentConfirmResponse>(`/api/payments/${id}/accept`, { method: 'POST', body: {} }),
+  createDemoPaymentAccounts: () =>
+    request<DemoAccountsResponse>('/api/auth/demo-accounts', { method: 'POST', body: {} }),
 
   /* ---------------- Pocket Strength ---------------- */
   getPocketStrength: () => request<PocketStrength>('/api/pocket-strength'),

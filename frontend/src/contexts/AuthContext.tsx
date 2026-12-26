@@ -9,6 +9,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<User>;
   register: (name: string, email: string, password: string) => Promise<User>;
   demoLogin: () => Promise<User>;
+  demoAccountLogin: (index: 0 | 1) => Promise<User>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   resetDemo: () => Promise<string>;
@@ -74,6 +75,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applyAuth],
   );
   const demoLogin = useCallback(async () => applyAuth(await api.api.demoLogin()), [applyAuth]);
+  const demoAccountLogin = useCallback(
+    async (index: 0 | 1) => {
+      const response = await api.api.createDemoPaymentAccounts();
+      const account = response.accounts[index];
+      if (!account) throw new Error('Fictional payment demo accounts are unavailable.');
+      return login(account.email, account.password);
+    },
+    [login],
+  );
 
   const logout = useCallback(async () => {
     try {
@@ -107,12 +117,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       register,
       demoLogin,
+      demoAccountLogin,
       logout,
       refreshUser,
       resetDemo,
       deleteAccount,
     }),
-    [user, token, loading, login, register, demoLogin, logout, refreshUser, resetDemo, deleteAccount],
+    [user, token, loading, login, register, demoLogin, demoAccountLogin, logout, refreshUser, resetDemo, deleteAccount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

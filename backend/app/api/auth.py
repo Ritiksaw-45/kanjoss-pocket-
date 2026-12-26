@@ -7,9 +7,11 @@ from app.core.config import get_settings
 from app.core.rate_limit import rate_limit
 from app.core.security import create_access_token, get_current_user, hash_password, verify_password
 from app.database import get_db
+from app.database.base import q2
 from app.models.entities import User, UserPreference
 from app.schemas.models import LoginRequest, RegisterRequest, TokenResponse, UserOut
-from app.services.demo import ensure_demo_user, reset_demo_data
+from app.services import qr_payments as qr_service
+from app.services.demo import DEMO_ACCOUNT_PASSWORD, DEMO_QR_ACCOUNTS, ensure_demo_qr_accounts, ensure_demo_user, reset_demo_data
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -46,6 +48,25 @@ def demo_login(db: Session = Depends(get_db)):
     """Sign in to the clearly labelled fictional sample student account."""
     user = ensure_demo_user(db)
     return _token_for(user)
+
+
+@router.post("/auth/demo-accounts", dependencies=[Depends(rate_limit())])
+def demo_accounts(db: Session = Depends(get_db)):
+    """Return tokens for both clearly labelled fictional QR demo accounts (simulated only)."""
+    accounts = ensure_demo_qr_accounts(db)
+    return {
+        "accounts": [
+            {
+                "label": spec["label"],
+                "email": spec["email"],
+                "password": get_settings().demo_password or DEMO_ACCOUNT_PASSWORD,
+                "token": create_access_token(user.id),
+                "virtual_balance": str(q2(qr_service.find_profile(db, user.id).virtual_balance)),
+            }
+            for spec, user in zip(DEMO_QR_ACCOUNTS, accounts)
+        ],
+        "note": "SIMULATED — no real money moves",
+    }
 
 
 @router.post("/demo/reset", dependencies=[Depends(rate_limit())])

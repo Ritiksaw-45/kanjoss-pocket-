@@ -12,6 +12,10 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ 
 const WalletPage = lazy(() => import('./pages/WalletPage').then((m) => ({ default: m.WalletPage })));
 const TransactionsPage = lazy(() => import('./pages/TransactionsPage').then((m) => ({ default: m.TransactionsPage })));
 const PaymentPlannerPage = lazy(() => import('./pages/PaymentPlannerPage').then((m) => ({ default: m.PaymentPlannerPage })));
+const MyQRPage = lazy(() => import('./pages/MyQRPage').then((m) => ({ default: m.MyQRPage })));
+const ScanPayPage = lazy(() => import('./pages/ScanPayPage').then((m) => ({ default: m.ScanPayPage })));
+const PaymentHistoryPage = lazy(() => import('./pages/PaymentHistoryPage').then((m) => ({ default: m.PaymentHistoryPage })));
+const ReceiveMoneyPage = lazy(() => import('./pages/ReceiveMoneyPage').then((m) => ({ default: m.ReceiveMoneyPage })));
 const PocketStrengthPage = lazy(() => import('./pages/PocketStrengthPage').then((m) => ({ default: m.PocketStrengthPage })));
 const RemainingMoneyPage = lazy(() => import('./pages/RemainingMoneyPage').then((m) => ({ default: m.RemainingMoneyPage })));
 const SavingsGoalsPage = lazy(() => import('./pages/SavingsGoalsPage').then((m) => ({ default: m.SavingsGoalsPage })));
@@ -49,6 +53,10 @@ function AppRoutes() {
           <Route path="/wallet" element={<WalletPage />} />
           <Route path="/transactions" element={<TransactionsPage />} />
           <Route path="/payments" element={<PaymentPlannerPage />} />
+          <Route path="/scan-pay" element={<ScanPayPage />} />
+          <Route path="/my-qr" element={<MyQRPage />} />
+          <Route path="/payment-history" element={<PaymentHistoryPage />} />
+          <Route path="/receive-money" element={<ReceiveMoneyPage />} />
           <Route path="/pocket-strength" element={<PocketStrengthPage />} />
           <Route path="/remaining-money" element={<RemainingMoneyPage />} />
           <Route path="/savings-goals" element={<SavingsGoalsPage />} />

@@ -24,12 +24,13 @@ type LoginValues = z.infer<typeof loginSchema>;
 type RegisterValues = z.infer<typeof registerSchema>;
 
 export function AuthPage() {
-  const { user, loading: authLoading, login, register, demoLogin } = useAuth();
+  const { user, loading: authLoading, login, register, demoLogin, demoAccountLogin } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [serverError, setServerError] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [qrDemoLoading, setQrDemoLoading] = useState<0 | 1 | null>(null);
 
   useEffect(() => {
     if (!authLoading && user) navigate('/dashboard', { replace: true });
@@ -71,6 +72,20 @@ export function AuthPage() {
       setServerError(errorMessage(err));
     } finally {
       setDemoLoading(false);
+    }
+  };
+
+  const onQrDemo = async (index: 0 | 1) => {
+    setServerError(null);
+    setQrDemoLoading(index);
+    try {
+      await demoAccountLogin(index);
+      showToast('Fictional QR demo account loaded (simulated payments).', 'success');
+      navigate('/dashboard', { replace: true });
+    } catch (err) {
+      setServerError(errorMessage(err));
+    } finally {
+      setQrDemoLoading(null);
     }
   };
 
@@ -209,6 +224,31 @@ export function AuthPage() {
           <p className="mt-2.5 text-center text-[11px] leading-relaxed text-muted">
             Uses a clearly labelled fictional student account with sample data. No real money is involved.
           </p>
+
+          <div className="mt-5 space-y-2 border-t border-white/10 pt-5">
+            <p className="text-center text-[11px] uppercase tracking-wider text-muted">Try two fictional QR accounts together</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={qrDemoLoading === 0}
+                disabled={qrDemoLoading !== null}
+                onClick={() => void onQrDemo(0)}
+              >
+                Demo A · sender ₹5000
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={qrDemoLoading === 1}
+                disabled={qrDemoLoading !== null}
+                onClick={() => void onQrDemo(1)}
+              >
+                Demo B · receiver ₹2000
+              </Button>
+            </div>
+            <p className="text-center text-[11px] text-muted">Simulated virtual balances only — separate from your tracked wallet.</p>
+          </div>
         </div>
       </div>
     </div>

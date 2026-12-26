@@ -11,6 +11,7 @@ Errors use `{"detail": "..."}` with proper HTTP status codes.
 | POST | `/api/auth/register` | `{name, email, password}` → `{access_token, token_type:"bearer", user}` |
 | POST | `/api/auth/login` | `{email, password}` → `{access_token, token_type:"bearer", user}` |
 | POST | `/api/auth/demo` | `{}` → same shape, `user.is_demo = true` (fictional sample student account) |
+| POST | `/api/auth/demo-accounts` | `{}` → `{accounts:[{label, email, password, token, virtual_balance}], note}` (two fictional QR payment accounts A `"5000.00"` / B `"2000.00"`) |
 | GET | `/api/auth/me` | → `User` |
 | POST | `/api/auth/logout` | → `{ok:true}` |
 
@@ -51,6 +52,29 @@ Body: `{amount, type, category, date?, description, payment_method?, notes?}` �
 `POST /api/payments` `{title, amount, category, due_date, frequency?, description?}` → `Payment`
 `PATCH /api/payments/{id}`, `DELETE /api/payments/{id}`
 `POST /api/payments/{id}/mark-paid` `{create_transaction?:boolean}` → `{payment, transaction_created, transaction, reserve_released}`
+
+## QR & Simulated P2P Payments (`mode: "simulated"`)
+
+All balances here are fictional virtual balances in `payment_profiles`, separate from the tracked wallet; successful confirmation also writes linked `Transaction` rows so wallet/analytics reflect the transfer. See [QR_PAYMENTS.md](QR_PAYMENTS.md).
+
+| Method | Path | Body / Response |
+|---|---|---|
+| GET | `/api/payments/qr/me` | → `{token, version, expires_at, payload, qr_data_url, is_simulated:true, profile_balance}` |
+| POST | `/api/payments/qr/generate` | `{}` → same shape; revokes prior active tokens |
+| POST | `/api/payments/qr/revoke` | `{}` → `{revoked:true}` |
+| POST | `/api/payments/qr/scan` | `{qr_payload}` → `{valid:true, receiver:{id, full_name, verified_phone_masked, payment_identity}, expires_at, is_simulated}` or `{valid:false, reason:"invalid_format"\|"unknown_token"\|"revoked"\|"expired", is_simulated}` |
+| POST | `/api/payments/lookup-user` | `{phone_number, country_code?}` → `{found:true, user:{...}}` or `{found:false}` |
+| GET | `/api/payments/me` | → `{user_id, virtual_balance, is_simulated:true, payment_identity}` |
+| POST | `/api/payments/initiate` | `{receiver_id, amount, description?, idempotency_key?, qr_token_id?}` → `{transaction_id, reference, receiver:{id, full_name, payment_identity}, amount, description, mode:"simulated", status:"pending", requires_confirmation:true}` |
+| POST | `/api/payments/confirm` | `{transaction_id, idempotency_key?}` → `{transaction_id, reference, status:"successful", mode:"simulated", amount, sender_balance_after, receiver_balance_after, linked_transaction_ids, receipt:{reference, sender_name, receiver_name, amount, description, mode, status, timestamp}}` (409 on duplicate confirm, 400 insufficient balance, 403 non-sender) |
+| GET | `/api/payments/history` | optional `status`, `direction=sent\|received` → `{items:[{id, reference, direction, counterparty_name, amount, description, status, mode, created_at}], total}` |
+| GET | `/api/payments/requests` | optional `status=pending\|accepted\|declined\|cancelled` → `{items:[{id, direction:"incoming"\|"outgoing", counterparty_name, amount, description, status, mode, requester_id, receiver_id, created_at, responded_at}], total}` |
+| POST | `/api/payments/request` | `{receiver_id?\|phone_number?, amount, description?}` → `{id, status:"pending", amount, description, requester_id, receiver_id, created_at}` |
+| POST | `/api/payments/{request_id}/accept` | `{}` → same shape as `/api/payments/confirm` (settles the requester's virtual balance to the receiver) |
+| GET | `/api/payments/{transaction_id}` | → `receipt` object (sender or receiver only, otherwise 404) |
+| POST | `/api/payments/provider/webhook` | signed provider event; `503 {"detail":"Live payment provider is disabled","code":"payment_provider_disabled"}` unless `LIVE_PAYMENT_PROVIDER_ENABLED=true`, then `X-Provider-Signature` HMAC-SHA256 with `LIVE_PAYMENT_PROVIDER_SECRET` → `202 {"received":true,"status":"acknowledged","event_id"}` or `401` |
+
+QR payload scheme: `kanjoos-pocket-ai://v1/pay?token=<opaque>` (24-hour TTL, no PII in the QR). Scanning never moves money.
 
 ## Pocket Strength
 `GET /api/pocket-strength` → `PocketStrength` (same object as dashboard) plus `metrics`

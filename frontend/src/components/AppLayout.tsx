@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
+  ArrowDownLeft,
   BarChart3,
   Bot,
   CalendarClock,
@@ -8,10 +9,13 @@ import {
   ChevronRight,
   FileBarChart,
   GraduationCap,
+  History,
   LayoutDashboard,
   LogOut,
   Menu,
   MoreHorizontal,
+  QrCode,
+  ScanLine,
   Settings as SettingsIcon,
   ShieldCheck,
   Target,
@@ -32,6 +36,10 @@ export const NAV_ITEMS = [
   { to: '/wallet', label: 'E-Wallet', icon: Wallet },
   { to: '/transactions', label: 'Transactions', icon: BarChart3 },
   { to: '/payments', label: 'Payment Planner', icon: CalendarClock },
+  { to: '/scan-pay', label: 'Scan & Pay', icon: ScanLine },
+  { to: '/my-qr', label: 'My QR', icon: QrCode },
+  { to: '/payment-history', label: 'Payment History', icon: History },
+  { to: '/receive-money', label: 'Receive Money', icon: ArrowDownLeft },
   { to: '/pocket-strength', label: 'Pocket Strength', icon: ShieldCheck },
   { to: '/savings-goals', label: 'Savings Goals', icon: Target },
   { to: '/invest-learn', label: 'Invest & Learn', icon: GraduationCap },

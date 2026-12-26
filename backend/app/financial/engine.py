@@ -21,6 +21,7 @@ from app.models.entities import (
     SavingsGoal,
     Transaction,
     UserPreference,
+    WalletAccount,
 )
 
 ZERO = Decimal("0.00")
@@ -71,6 +72,21 @@ def get_preferences(db: Session, user_id: int) -> UserPreference:
     return prefs
 
 
+def get_wallet_account(db: Session, user_id: int) -> WalletAccount:
+    """Return the user's tracked wallet account, initialized from preferences on first use."""
+    account = db.scalar(select(WalletAccount).where(WalletAccount.user_id == user_id))
+    if account is None:
+        account = WalletAccount(
+            user_id=user_id,
+            account_kind="tracked",
+            opening_balance=q2(get_preferences(db, user_id).starting_balance),
+            currency="INR",
+        )
+        db.add(account)
+        db.flush()
+    return account
+
+
 def wallet_summary(db: Session, user_id: int) -> dict[str, Any]:
     rows = db.execute(
         select(Transaction.type, func.sum(Transaction.amount))
@@ -80,7 +96,7 @@ def wallet_summary(db: Session, user_id: int) -> dict[str, Any]:
     totals = {r[0]: q2(r[1]) for r in rows}
     income = totals.get("income", ZERO)
     expenses = totals.get("expense", ZERO)
-    starting = q2(get_preferences(db, user_id).starting_balance)
+    starting = q2(get_wallet_account(db, user_id).opening_balance)
     count = db.scalar(select(func.count(Transaction.id)).where(Transaction.user_id == user_id)) or 0
     return {
         "starting_balance": starting,

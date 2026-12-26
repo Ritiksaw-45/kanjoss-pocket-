@@ -4,7 +4,7 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 
 ## Conventions
 
-- Auth: `Authorization: Bearer <access_token>` (JWT, bcrypt-verified credentials). Register or log in via `/api/auth/register`, `/api/auth/login`, or `/api/auth/demo`.
+- Auth: `Authorization: Bearer <access_token>` (JWT, bcrypt-verified credentials). Register or log in via `/api/auth/register`, `/api/auth/login`, `/api/auth/demo`, or `/api/auth/demo-accounts` (two fictional QR payment accounts).
 - All monetary amounts are JSON strings with exactly two decimals (`"6150.00"`); backend computes with `Decimal`.
 - Dates are `YYYY-MM-DD`, timestamps are ISO-8601.
 - Errors return `{"detail": "..."}` with appropriate 4xx/5xx status codes.
@@ -12,13 +12,14 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 - Rate limits: general API `RATE_LIMIT_PER_MINUTE` (default 120/min), AI endpoints `AI_RATE_LIMIT_PER_MINUTE` (default 30/min).
 - Exact request/response JSON shapes are specified in [API_CONTRACT.md](API_CONTRACT.md).
 
-## All 60 `/api` endpoints (plus `/health`)
+## All 75 `/api` endpoints (plus `/health`)
 
 | Method | Path | Tag |
 |---|---|---|
 | POST | `/api/auth/register` | auth |
 | POST | `/api/auth/login` | auth |
 | POST | `/api/auth/demo` | auth |
+| POST | `/api/auth/demo-accounts` | auth |
 | POST | `/api/demo/reset` | auth |
 | GET | `/api/auth/me` | auth |
 | POST | `/api/auth/logout` | auth |
@@ -39,6 +40,20 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 | PATCH | `/api/payments/{payment_id}` | payments |
 | DELETE | `/api/payments/{payment_id}` | payments |
 | POST | `/api/payments/{payment_id}/mark-paid` | payments |
+| GET | `/api/payments/qr/me` | qr-payments |
+| POST | `/api/payments/qr/generate` | qr-payments |
+| POST | `/api/payments/qr/revoke` | qr-payments |
+| POST | `/api/payments/qr/scan` | qr-payments |
+| POST | `/api/payments/lookup-user` | qr-payments |
+| GET | `/api/payments/me` | qr-payments |
+| POST | `/api/payments/initiate` | qr-payments |
+| POST | `/api/payments/confirm` | qr-payments |
+| GET | `/api/payments/history` | qr-payments |
+| GET | `/api/payments/requests` | qr-payments |
+| POST | `/api/payments/request` | qr-payments |
+| POST | `/api/payments/provider/webhook` | qr-payments |
+| GET | `/api/payments/{transaction_id}` | qr-payments |
+| POST | `/api/payments/{request_id}/accept` | qr-payments |
 | GET | `/api/pocket-strength` | pocket-strength |
 | GET | `/api/pocket-strength/breakdown` | pocket-strength |
 | GET | `/api/savings-goals` | savings |
@@ -83,6 +98,8 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 - `GET /api/wallet/history`: `q`, `category`, `date_from`, `date_to`, `type=all|income|expense`, `sort=date_desc|date_asc|amount_desc|amount_asc`
 - `GET /api/budgets`: `period_start=YYYY-MM-DD`
 - `GET /api/payments`: `status=all|planned|paid`
+- `GET /api/payments/history`: `status=pending|successful|failed|cancelled`, `direction=sent|received`
+- `GET /api/payments/requests`: `status=pending|accepted|declined|cancelled`
 - `GET /api/remaining-money`: `days=<int>`
 - `GET /api/game/market`: `symbol`, `range` (e.g. `1mo`, `1y`)
 - `GET /api/reports/monthly`: `month=YYYY-MM`
@@ -90,4 +107,4 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 
 ## Database
 
-21 normalized tables defined in `backend/app/models/entities.py`, managed by Alembic (`797cb2da8f90_initial_schema_20_tables.py` → `b41e9c2a7d31_add_ml_model_artifacts.py`). SQLite is the local fallback; PostgreSQL works by setting `DATABASE_URL=postgresql+psycopg://...`.
+29 app tables (28 PRD tables + `ml_model_artifacts`) defined in `backend/app/models/entities.py`, managed by Alembic (`797cb2da8f90_initial_schema_20_tables.py` → `b41e9c2a7d31_add_ml_model_artifacts.py` → `c3f8b1a9d402_add_qr_payments.py` → `d4e5f6a7b8c9_add_wallet_accounts.py`). SQLite is the local fallback; PostgreSQL works by setting `DATABASE_URL=postgresql+psycopg://...`. See [QR_PAYMENTS.md](QR_PAYMENTS.md) for the simulated payment engine.

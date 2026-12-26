@@ -1,6 +1,6 @@
 # Kanjoos Pocket AI
 
-An AI-powered personal money manager and financial literacy platform for students. It is a **tracking wallet** — it does not hold money, execute payments, place real trades, or provide investment advice.
+An AI-powered personal money manager and financial literacy platform for students. It is a **tracking wallet** with an explicitly **`SIMULATED` QR / P2P payment demo engine** — it does not hold real money, execute real payments, place real trades, or provide investment advice.
 
 - **Frontend:** React 18 + TypeScript + Vite + Tailwind + React Router + Recharts + Lucide + React Hook Form + Zod
 - **Backend:** Python 3.11 + FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic + PostgreSQL (SQLite fallback)
@@ -51,6 +51,8 @@ Click **Explore demo** on the login screen (or `POST /api/auth/demo`).
 - Demo data is isolated by `user_id` from real accounts and can be reset any time via **Settings → Reset demo** (`POST /api/demo/reset`).
 - Newly registered real users start with `0.00` — no random balances are ever assigned.
 
+To try the QR payment demo, click **Demo A · sender ₹5000** or **Demo B · receiver ₹2000** on the login screen (or `POST /api/auth/demo-accounts`). Generate/scan a QR in **My QR** / **Scan & Pay**, enter an amount, and explicitly confirm a `SIMULATED` transfer; see [docs/QR_PAYMENTS.md](docs/QR_PAYMENTS.md) and `python scripts/demo_walkthrough.py`. These virtual balances are separate from the manually tracked wallet.
+
 ### 5. Run the ML model from the command line
 
 From `backend/` (uses the same `kanjoos.db` as the running app, or an isolated temporary DB with `--fresh`):
@@ -86,6 +88,7 @@ nginx serves the built React app and proxies `/api` to the FastAPI container. Se
 | E-Wallet & Transactions | Tracked starting balance, income/expense ledger, search, category/date/type filters, sorting, edit/delete. |
 | Budgets | Monthly or weekly limits, optional per-category limits, current vs previous period comparison. |
 | Payment Planner | Planned one-time/weekly/monthly payments reserved from remaining money; `mark-paid` releases the reserve and creates **at most one** linked expense (guarded by status + `linked_transaction_id`). |
+| QR & Simulated Payments | My QR (24-hour revocable opaque token), camera/manual Scan & Pay, verified phone discovery, payment requests, explicit confirmation, atomic virtual debit/credit with ledger + linked wallet transactions, receipts, history, CSV export, HMAC-guarded (disabled) provider webhook. **Never real money.** |
 | Remaining Money | Ordered calculation steps, daily/weekly allowance, warnings, and a non-persisting what-if simulator. |
 | Pocket Strength | Explainable 0–100 score from 5 documented dimensions; missing data gets a neutral 60 baseline. **Not a credit score.** See [docs/SCORING.md](docs/SCORING.md). |
 | Savings Goals | Goals, contributions, history, and hypothetical monthly-contribution simulation. |
@@ -99,8 +102,11 @@ nginx serves the built React app and proxies `/api` to the FastAPI container. Se
 
 - [docs/API_CONTRACT.md](docs/API_CONTRACT.md) — canonical JSON shapes (money as 2-decimal strings)
 - [docs/API.md](docs/API.md) — complete endpoint reference
+- [docs/QR_PAYMENTS.md](docs/QR_PAYMENTS.md) — simulated QR payment contract, demo accounts and 15-step walkthrough
+- [docs/PRD_CHECKLIST.md](docs/PRD_CHECKLIST.md) — PRD coverage status
 - [docs/SCORING.md](docs/SCORING.md) — Pocket Strength weights and formulas
 - [docs/SARVAM_INTEGRATION.md](docs/SARVAM_INTEGRATION.md) — verified Sarvam endpoints, models, and fallback behaviour
+- [docs/PHONE_SETUP.md](docs/PHONE_SETUP.md) — Android phone-only setup via Termux (no PC needed afterwards)
 - [AGENTS.md](AGENTS.md) — Sarvam AI agent development rules
 
 ## Verification performed
@@ -109,16 +115,17 @@ Executed on 2026-12-26 in the project directory:
 
 | Check | Command | Result |
 |---|---|---|
-| Database migration | `python -m alembic upgrade head` | 21 app tables + `alembic_version` created (two revisions) |
-| Backend test suite | `python -m pytest -q` | **28 passed** (auth/security, Decimal validation & string serialization, double-deduction guard, Mayura/Prism/chat mocked HTTP payloads, persisted ML model + classifier fallback, chart payloads, notification isolation/account deletion, learning/game, reports, demo reset) |
-| Frontend typecheck + build | `npm run build` | passed, 0 TypeScript errors and no chunk-size advisory (route-level lazy loading; initial JS 226 kB / 71 kB gzip, Recharts in a 444 kB async chunk) |
-| Frontend test suite | `npm test -- --run` | **7 test files, 20 tests passed** (money/utils, API client, auth, dashboard, transactions + structured Prism error, ML model card, responsive drawer) |
-| Live HTTP contract check | `uvicorn app.main:app` + Node `fetch` smoke across all frontend API paths | **81 assertions passed, 0 failed** |
-| Full end-to-end route flow | Live `uvicorn` + Node `fetch` exercising all 60 `/api` routes on a fresh real user and demo reset | **121 assertions passed, 0 failed** (including `mark-paid` 409 double-deduction guard, ML train/stale/delete/auto-retrain, Prism fallback, CSV/JSON export) |
+| Database migration | `python -m alembic upgrade head` | 29 app tables (28 PRD + persisted ML artifact) + `alembic_version` created across four revisions |
+| Backend test suite | `python -m pytest -q` | **35 passed** (auth/security, Decimal validation & string serialization, double-deduction guard, Mayura/Prism/chat mocked HTTP payloads, persisted ML model + classifier fallback, chart payloads, notification isolation/account deletion, learning/game, reports, demo reset, QR expiry/revocation, atomic confirm, idempotency, user isolation, provider webhook guard) |
+| Frontend typecheck + build | `npm run build` | passed, 0 TypeScript errors (route-level lazy loading; camera scanner `html5-qrcode` in a 352 kB async chunk) |
+| Frontend test suite | `npm test -- --run` | **10 test files, 28 tests passed** (money/utils, API client, auth, dashboard, transactions + structured Prism error, ML model card, responsive drawer, My QR, Scan & Pay explicit confirmation, payment history/receipt) |
+| QR payment walkthrough | `python scripts/demo_walkthrough.py` against live `uvicorn` | **29 HTTP assertions passed, 0 failed** (₹500 A→B: `5000.00→4500.00`, `2000.00→2500.00`, duplicate confirm 409, linked wallet/dashboard recalculation, webhook 503, demo reset) |
+| Full end-to-end route flow | Live `uvicorn` + Node `fetch` exercising all 75 `/api` operations on a fresh real user and fictional demo accounts | **174 assertions passed, 0 failed** (including `mark-paid` 409 double-deduction guard, ML train/stale/delete/auto-retrain, Prism fallback, CSV/JSON export, QR request/accept, atomic confirm, receipt/history, provider guard) |
 
 **Limitations:**
 - No `SARVAM_API_KEY` was available in the environment, so live Mayura/Prism/chat calls could not be verified end-to-end. The HTTP integration is verified with mocked responses asserting exact URLs, headers, model IDs, and payloads. Set `SARVAM_API_KEY` and call `/api/ai/translate`, `/api/ai/prism/classify`, and `/api/ai/chat` to verify live responses.
 - Docker is not installed on the development machine, so `docker compose up --build` was not executed; the Dockerfiles and Compose configuration are provided but unverified locally.
+- Live UPI/provider settlement is disabled (`LIVE_PAYMENT_PROVIDER_ENABLED` false) and the signed webhook guard is tested in the disabled state only; all QR transfers are explicitly `SIMULATED`.
 
 ## Safety & disclaimers
 

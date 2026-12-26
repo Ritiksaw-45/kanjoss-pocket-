@@ -599,3 +599,157 @@ export interface MonthlyReport {
   goal_progress: SavingsProgress;
   insights: string[];
 }
+// ---- QR / P2P payments (simulated, contract-matched) ----
+export type PaymentDirection = 'sent' | 'received';
+export type PaymentRecordStatus = 'pending' | 'completed' | 'failed' | 'expired' | 'requested' | 'cancelled';
+export type PaymentMode = 'qr' | 'phone' | 'request' | 'manual' | string;
+
+export interface PaymentIdentity {
+  id?: number | string;
+  full_name: string;
+  verified_phone_masked: string;
+  payment_identity?: string;
+}
+
+export interface QRPayloadResponse {
+  token: string;
+  version: number;
+  expires_at: string;
+  payload: string;
+  qr_data_url: string;
+  is_simulated: boolean;
+  profile_balance: Money;
+}
+
+export interface QRScanResponse {
+  valid: boolean;
+  reason?: string;
+  receiver?: PaymentIdentity;
+  expires_at?: string;
+  is_simulated?: boolean;
+  token?: string;
+  qr_token_id?: string;
+}
+
+export interface PaymentLookupResponse {
+  found: boolean;
+  user?: PaymentIdentity;
+}
+
+export interface PaymentMeResponse {
+  user_id: number | string;
+  virtual_balance: Money;
+  is_simulated: boolean;
+  payment_identity: string;
+}
+
+export interface PaymentInitiateRequest {
+  receiver_id: number | string;
+  amount: Money;
+  description?: string;
+  idempotency_key?: string;
+  qr_token_id?: string;
+}
+
+export interface PaymentInitiateResponse {
+  transaction_id: number | string;
+  reference: string;
+  receiver: PaymentIdentity;
+  amount: Money;
+  description?: string | null;
+  mode: PaymentMode;
+  status: PaymentRecordStatus;
+  requires_confirmation: boolean;
+}
+
+export interface PaymentReceipt {
+  transaction_id?: number | string;
+  reference: string;
+  status: PaymentRecordStatus;
+  mode?: PaymentMode;
+  amount: Money;
+  description?: string | null;
+  sender_name?: string;
+  receiver_name?: string;
+  sender_phone_masked?: string;
+  receiver_phone_masked?: string;
+  created_at?: string;
+  date_time?: string;
+  sender_balance_after?: Money;
+  receiver_balance_after?: Money;
+  linked_transaction_ids?: Array<number | string>;
+  [key: string]: unknown;
+}
+
+export interface PaymentConfirmResponse {
+  transaction_id: number | string;
+  reference: string;
+  status: PaymentRecordStatus;
+  mode: PaymentMode;
+  amount: Money;
+  sender_balance_after: Money;
+  receiver_balance_after: Money;
+  linked_transaction_ids: Array<number | string>;
+  receipt: PaymentReceipt;
+}
+
+export interface PaymentHistoryItem {
+  id: number | string;
+  reference: string;
+  direction: PaymentDirection;
+  counterparty_name: string;
+  amount: Money;
+  description?: string | null;
+  status: PaymentRecordStatus;
+  mode: PaymentMode;
+  created_at: string;
+}
+
+export interface PaymentHistoryResponse {
+  items: PaymentHistoryItem[];
+  total: number;
+}
+
+export interface PaymentRequestRecord {
+  id: number | string;
+  status: PaymentRecordStatus | string;
+  amount: Money;
+  description?: string | null;
+  requester_id?: number | string;
+  receiver_id?: number | string;
+  requester_name?: string;
+  receiver_name?: string;
+  created_at?: string;
+}
+
+export interface PaymentRequestListItem {
+  id: number | string;
+  direction: 'incoming' | 'outgoing';
+  counterparty_name: string;
+  amount: Money;
+  description?: string | null;
+  status: string;
+  mode: PaymentMode;
+  requester_id: number | string;
+  receiver_id: number | string;
+  created_at: string;
+  responded_at?: string | null;
+}
+
+export interface PaymentRequestsResponse {
+  items: PaymentRequestListItem[];
+  total: number;
+}
+
+export interface DemoAccount {
+  label: string;
+  email: string;
+  password: string;
+  token?: string;
+  virtual_balance: Money;
+}
+
+export interface DemoAccountsResponse {
+  accounts: DemoAccount[];
+  note?: string;
+}

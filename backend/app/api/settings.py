@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import log_action
 from app.core.security import get_current_user, verify_password
 from app.database import get_db
-from app.financial.engine import get_preferences
+from app.financial.engine import get_preferences, get_wallet_account
 from app.models.entities import User
 from app.schemas.models import DeleteAccountRequest, SettingsUpdate
 from app.services.notifications import notifications_out
@@ -32,8 +32,11 @@ def get_settings_endpoint(current_user: User = Depends(get_current_user), db: Se
 @router.patch("/settings")
 def update_settings(payload: SettingsUpdate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     p = get_preferences(db, current_user.id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    for field, value in updates.items():
         setattr(p, field, value)
+    if "starting_balance" in updates:
+        get_wallet_account(db, current_user.id).opening_balance = p.starting_balance
     db.commit()
     db.refresh(p)
     log_action(db, current_user.id, "update_settings", "user_preferences", p.id)
@@ -74,8 +77,11 @@ def delete_account(payload: DeleteAccountRequest, current_user: User = Depends(g
         raise HTTPException(status_code=403, detail="Sign in with a personal account to delete it; the demo account is reset-only")
     uid = current_user.id
     log_action(db, uid, "account_deletion_requested", "users", uid)
-    from app.models.entities import MLModelArtifact
+    from app.models.entities import MLModelArtifact, WalletAccount
+    from app.services.qr_payments import purge_user_payment_data
     db.query(MLModelArtifact).filter(MLModelArtifact.user_id == uid).delete(synchronize_session="fetch")
+    db.query(WalletAccount).filter(WalletAccount.user_id == uid).delete(synchronize_session="fetch")
+    purge_user_payment_data(db, [uid])
     db.delete(current_user)
     db.commit()
     return {"ok": True, "message": "Your account and all associated records have been deleted."}

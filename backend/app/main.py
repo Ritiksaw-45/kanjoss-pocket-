@@ -4,10 +4,13 @@ from contextlib import asynccontextmanager
 from decimal import Decimal
 
 import fastapi.routing as fastapi_routing
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.encoders import jsonable_encoder as _base_jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.database.base import q2
 
@@ -22,7 +25,7 @@ fastapi_routing.jsonable_encoder = _decimal_safe_jsonable_encoder
 
 from app.api import (
     ai, auth, budgets, dashboard, learning, ml, payments, pocket_strength,
-    reports, savings, settings as settings_api, wallet,
+    qr_payments, reports, savings, settings as settings_api, wallet,
 )
 from app.core.config import get_settings
 from app.database import init_db
@@ -73,8 +76,8 @@ app.add_middleware(
 
 for router in (
     auth.router, dashboard.router, wallet.router, budgets.router, payments.router,
-    pocket_strength.router, savings.router, learning.router, ai.router, ml.router,
-    reports.router, settings_api.router,
+    qr_payments.router, pocket_strength.router, savings.router, learning.router,
+    ai.router, ml.router, reports.router, settings_api.router,
 ):
     app.include_router(router)
 
@@ -92,3 +95,21 @@ def health():
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(_, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": "An unexpected server error occurred.", "error_type": type(exc).__name__})
+
+
+# Serve the built frontend (phone/standalone mode) when frontend_dist is present next to the repo root.
+_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend_dist"
+if _FRONTEND_DIST.is_dir():
+    _assets = _FRONTEND_DIST / "assets"
+    if _assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_assets)), name="assets")
+    _icons = _FRONTEND_DIST / "icons"
+    if _icons.is_dir():
+        app.mount("/icons", StaticFiles(directory=str(_icons)), name="icons")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def spa_fallback(full_path: str):
+        candidate = (_FRONTEND_DIST / full_path).resolve()
+        if full_path and candidate.is_file() and _FRONTEND_DIST.resolve() in candidate.parents:
+            return FileResponse(str(candidate))
+        return FileResponse(str(_FRONTEND_DIST / "index.html"))

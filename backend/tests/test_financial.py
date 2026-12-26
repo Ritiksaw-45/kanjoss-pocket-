@@ -1,10 +1,13 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+from sqlalchemy import select
+
 from app.financial.engine import WEIGHTS, pocket_strength
+from app.models.entities import WalletAccount
 
 
-def test_decimal_wallet_balance_and_transaction_crud(client, user_headers):
+def test_decimal_wallet_balance_and_transaction_crud(client, user_headers, db_session):
     h, _ = user_headers
     assert client.patch("/api/settings", headers=h, json={"starting_balance": "1500.00"}).status_code == 200
     r1 = client.post("/api/transactions", headers=h, json={
@@ -23,6 +26,8 @@ def test_decimal_wallet_balance_and_transaction_crud(client, user_headers):
     })
     assert r3.status_code == 201
 
+    account = db_session.scalar(select(WalletAccount).where(WalletAccount.user_id == client.get("/api/auth/me", headers=h).json()["id"]))
+    assert account is not None and account.account_kind == "tracked" and str(account.opening_balance) == "1500.00"
     wallet = client.get("/api/wallet", headers=h).json()
     assert wallet == {
         "starting_balance": "1500.00", "total_income": "8000.00",

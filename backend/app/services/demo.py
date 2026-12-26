@@ -9,17 +9,36 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import hash_password
+from app.database.base import q2
 from app.financial.engine import get_preferences, pocket_strength, record_pocket_history
 from app.models.entities import (
     AIConversation, AIMessage, AuditLog, Budget, BudgetCategory, Category,
     GoalContribution, LearningProgress, MLModelArtifact, Notification, PlannedPayment,
     PocketStrengthHistory, QuizAttempt, SavingsGoal, Transaction, User,
-    UserPreference, VirtualGameHistory, VirtualGameSession, VirtualPortfolio,
+    UserPreference, VirtualGameHistory, VirtualGameSession, VirtualPortfolio, WalletAccount,
 )
+from app.services import qr_payments as qr_service
 from app.services.content import GAME_SCENARIOS
 from app.services.notifications import evaluate_alerts
 
 DEMO_LABEL = "FICTIONAL SAMPLE STUDENT ACCOUNT — FOR DEMONSTRATION ONLY"
+DEMO_ACCOUNT_PASSWORD = "DemoStudent@2026"
+DEMO_QR_ACCOUNTS = (
+    {
+        "label": "FICTIONAL DEMO A — student sender",
+        "name": "Aarav (Demo A)",
+        "email": "demoA@kanjoospocket.local",
+        "verified_phone": "+919000000001",
+        "virtual_balance": Decimal("5000.00"),
+    },
+    {
+        "label": "FICTIONAL DEMO B — student receiver",
+        "name": "Diya (Demo B)",
+        "email": "demoB@kanjoospocket.local",
+        "verified_phone": "+919000000002",
+        "virtual_balance": Decimal("2000.00"),
+    },
+)
 
 
 def ensure_demo_user(db: Session) -> User:
@@ -38,7 +57,31 @@ def ensure_demo_user(db: Session) -> User:
         db.commit()
         db.refresh(user)
         seed_demo_data(db, user)
+    ensure_demo_qr_accounts(db)
     return user
+
+
+def ensure_demo_qr_accounts(db: Session) -> list[User]:
+    """Ensure both clearly labelled fictional QR demo accounts exist with starting virtual balances."""
+    password = get_settings().demo_password or DEMO_ACCOUNT_PASSWORD
+    users: list[User] = []
+    for spec in DEMO_QR_ACCOUNTS:
+        user = db.scalar(select(User).where(User.email == spec["email"]))
+        if user is None:
+            user = User(
+                name=spec["name"], email=spec["email"],
+                password_hash=hash_password(password), is_demo=True,
+            )
+            db.add(user)
+            db.flush()
+        profile = qr_service.get_or_create_profile(
+            db, user.id, spec["virtual_balance"], spec["verified_phone"]
+        )
+        if not profile.is_simulated:
+            profile.is_simulated = True
+        users.append(user)
+    db.commit()
+    return users
 
 
 def _clear_user_data(db: Session, user_id: int) -> None:
@@ -46,7 +89,7 @@ def _clear_user_data(db: Session, user_id: int) -> None:
         AIMessage, AIConversation, AuditLog, Notification, QuizAttempt, LearningProgress,
         VirtualGameHistory, VirtualGameSession, VirtualPortfolio, PocketStrengthHistory,
         GoalContribution, SavingsGoal, PlannedPayment, BudgetCategory, Budget,
-        Transaction, Category, UserPreference, MLModelArtifact,
+        Transaction, Category, UserPreference, WalletAccount, MLModelArtifact,
     ):
         db.query(model).filter(model.user_id == user_id).delete(synchronize_session="fetch")
     db.commit()
@@ -56,7 +99,19 @@ def _clear_user_data(db: Session, user_id: int) -> None:
 def reset_demo_data(db: Session) -> User:
     user = ensure_demo_user(db)
     _clear_user_data(db, user.id)
+    demo_qr_users = ensure_demo_qr_accounts(db)
+    qr_service.purge_user_payment_data(db, [user.id] + [u.id for u in demo_qr_users])
+    for spec, account in zip(DEMO_QR_ACCOUNTS, demo_qr_users):
+        profile = qr_service.get_or_create_profile(
+            db, account.id, spec["virtual_balance"], spec["verified_phone"]
+        )
+        profile.virtual_balance = q2(spec["virtual_balance"])
+        profile.verified_phone = spec["verified_phone"]
+        profile.is_simulated = True
+    db.commit()
+    db.expire_all()
     db.add(UserPreference(user_id=user.id, language="en-IN", starting_balance=Decimal("2000.00")))
+    db.add(WalletAccount(user_id=user.id, account_kind="tracked", opening_balance=Decimal("2000.00"), currency="INR"))
     db.commit()
     seed_demo_data(db, user)
     return user

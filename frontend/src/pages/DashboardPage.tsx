@@ -1,11 +1,15 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  ArrowDownLeft,
   ArrowRight,
   Bot,
   Calculator,
   GraduationCap,
+  QrCode,
   RotateCcw,
+  ScanLine,
+  Send,
   ShieldCheck,
   Sparkles,
   Target,
@@ -108,6 +112,16 @@ export function DashboardPage() {
       </div>
 
       {user?.is_demo && <DemoBanner onReset={handleReset} />}
+
+      {/* Quick Actions: QR & P2P payments */}
+      <Card title="Quick Actions" subtitle="Simulated peer-to-peer payments">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <Link to="/scan-pay"><Button variant="secondary" fullWidth leftIcon={<ScanLine className="h-4 w-4" />}>Scan &amp; Pay</Button></Link>
+          <Link to="/my-qr"><Button variant="secondary" fullWidth leftIcon={<QrCode className="h-4 w-4" />}>My QR</Button></Link>
+          <Link to="/scan-pay"><Button variant="secondary" fullWidth leftIcon={<Send className="h-4 w-4" />}>Send Money</Button></Link>
+          <Link to="/receive-money"><Button variant="secondary" fullWidth leftIcon={<ArrowDownLeft className="h-4 w-4" />}>Receive Money</Button></Link>
+        </div>
+      </Card>
 
       {/* Top 3 cards */}
       <div className="grid gap-5 lg:grid-cols-3">

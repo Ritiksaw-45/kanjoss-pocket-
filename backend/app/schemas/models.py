@@ -395,3 +395,51 @@ class WhatIfRequest(BaseModel):
 
 class DeleteAccountRequest(BaseModel):
     password: str
+
+
+# ---------- Simulated QR payments ----------
+class QRScanRequest(BaseModel):
+    qr_payload: str = Field(min_length=1, max_length=512)
+
+
+class PhoneLookupRequest(BaseModel):
+    phone_number: str = Field(min_length=6, max_length=32)
+    country_code: str = Field(default="+91", max_length=8)
+
+
+class PaymentInitiateRequest(BaseModel):
+    receiver_id: int
+    amount: Decimal
+    description: str | None = Field(default=None, max_length=255)
+    idempotency_key: str | None = Field(default=None, min_length=4, max_length=120)
+    qr_token_id: int | None = None
+
+    @field_validator("amount")
+    @classmethod
+    def check_amount(cls, v: Decimal) -> Decimal:
+        return positive_money(v)
+
+
+class PaymentConfirmRequest(BaseModel):
+    transaction_id: int
+    idempotency_key: str | None = Field(default=None, min_length=4, max_length=120)
+
+
+class PaymentRequestCreate(BaseModel):
+    receiver_id: int | None = None
+    phone_number: str | None = Field(default=None, max_length=32)
+    amount: Decimal
+    description: str | None = Field(default=None, max_length=255)
+
+    @field_validator("amount")
+    @classmethod
+    def check_amount(cls, v: Decimal) -> Decimal:
+        return positive_money(v)
+
+
+class ProviderWebhookEvent(BaseModel):
+    provider: str = Field(default="external", min_length=1, max_length=40)
+    event_id: str = Field(min_length=1, max_length=120)
+    event_type: str | None = Field(default=None, max_length=60)
+    status: str | None = Field(default=None, max_length=32)
+    payload: dict[str, Any] = Field(default_factory=dict)

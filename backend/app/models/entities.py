@@ -1,4 +1,4 @@
-"""Normalized relational schema — 20 required tables, user-isolated."""
+"""Normalized relational schema — 29 tables (28 PRD tables + persisted ML artifact), user-isolated."""
 
 from datetime import date, datetime, timezone
 
@@ -36,6 +36,20 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     preferences: Mapped["UserPreference"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
+
+
+class WalletAccount(Base):
+    """Manually tracked opening-balance account; strictly separate from simulated payment profiles."""
+
+    __tablename__ = "wallet_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=False)
+    account_kind: Mapped[str] = mapped_column(String(20), default="tracked", nullable=False)
+    opening_balance: Mapped[object] = mapped_column(Money, default=0, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="INR", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
 
 class UserPreference(Base):
@@ -330,3 +344,117 @@ class MLModelArtifact(Base):
     trained_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
     metrics_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+
+
+# ---------- Simulated QR payments (explicitly no real money movement) ----------
+class PaymentProfile(Base):
+    """Per-user simulated wallet; virtual_balance is never backed by a real payment provider."""
+
+    __tablename__ = "payment_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=False)
+    virtual_balance: Mapped[object] = mapped_column(Money, default=0, nullable=False)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    verified_phone: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class PaymentQRToken(Base):
+    """Opaque rotating QR token; 24-hour expiry, revocable, never moves money on scan."""
+
+    __tablename__ = "payment_qr_tokens"
+    __table_args__ = (Index("ix_qr_tokens_user_active", "user_id", "revoked_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    version: Mapped[str] = mapped_column(String(8), default="1", nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class PaymentRequest(Base):
+    """A request for money from a verified user, fulfilled only via simulated confirmation."""
+
+    __tablename__ = "payment_requests"
+    __table_args__ = (Index("ix_payment_requests_receiver_status", "receiver_id", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    requester_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    receiver_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount: Mapped[object] = mapped_column(Money, nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending | accepted | declined | cancelled
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class PaymentTransaction(Base):
+    """Single source of truth for a simulated peer-to-peer transfer."""
+
+    __tablename__ = "payment_transactions"
+    __table_args__ = (
+        Index("ix_payment_transactions_sender_created", "sender_id", "created_at"),
+        Index("ix_payment_transactions_receiver_created", "receiver_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    reference: Mapped[str] = mapped_column(String(40), nullable=False, unique=True, index=True)
+    sender_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    receiver_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount: Mapped[object] = mapped_column(Money, nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending | successful | failed | cancelled
+    mode: Mapped[str] = mapped_column(String(16), default="simulated", nullable=False)  # simulated | live
+    idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True, unique=True, index=True)
+    qr_token_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payment_qr_tokens.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class PaymentLedgerEntry(Base):
+    """Immutable balance audit trail for each confirmed simulated debit/credit."""
+
+    __tablename__ = "payment_ledger_entries"
+    __table_args__ = (
+        UniqueConstraint("payment_transaction_id", "user_id", name="uq_payment_ledger_tx_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payment_transaction_id: Mapped[int] = mapped_column(
+        ForeignKey("payment_transactions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    direction: Mapped[str] = mapped_column(String(8), nullable=False)  # debit | credit
+    amount: Mapped[object] = mapped_column(Money, nullable=False)
+    balance_after: Mapped[object] = mapped_column(Money, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class PaymentProviderEvent(Base):
+    """Inbound live-provider webhook log; disabled by default, never trusted without a valid signature."""
+
+    __tablename__ = "payment_provider_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    event_id: Mapped[str] = mapped_column(String(120), nullable=False, unique=True, index=True)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    signature_valid: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="rejected", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class PaymentAuditLog(Base):
+    """Payment-specific audit trail complementing the general audit_logs table."""
+
+    __tablename__ = "payment_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(80), nullable=False)
+    details_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
