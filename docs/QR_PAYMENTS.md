@@ -12,7 +12,7 @@ All peer-to-peer payments in this app are **explicitly `SIMULATED`**. No real ba
 
 ## Confirming a simulated payment
 
-1. `POST /api/payments/initiate` with `receiver_id`, `"amount"` (2-decimal string), optional `description`, `idempotency_key`, `qr_token_id`. Creates a `pending` `PaymentTransaction` with a unique `KJP-...` reference. No balances change.
+1. `POST /api/payments/initiate` with `receiver_id`, `"amount"` (2-decimal string), optional `description`, `idempotency_key`, `qr_token_id`. Creates a `pending` `PaymentTransaction` with a unique `KJP-...` reference. No balances change. Replaying the same `idempotency_key` with identical details returns the original transaction; reusing the key with different amount/receiver/description returns `409`.
 2. The user sees receiver, verified identity, amount, description, and `SIMULATED` mode, then explicitly clicks confirm.
 3. `POST /api/payments/confirm` settles atomically in one DB transaction (SAVEPOINT + conditional guarded `UPDATE`s on SQLite, `SELECT ... FOR UPDATE` on PostgreSQL):
    - Debits sender's virtual balance and credits receiver's virtual balance.
@@ -21,15 +21,15 @@ All peer-to-peer payments in this app are **explicitly `SIMULATED`**. No real ba
    - Writes a `PaymentAuditLog` entry.
    - Rejects second confirmation / double debit with `409`, insufficient virtual balance with `400`, and non-sender confirmation with `403`.
 
-Receipt: `GET /api/payments/{transaction_id}` (sender or receiver only). History: `GET /api/payments/history` with optional `status` and `direction` filters. Payment requests: `GET /api/payments/requests` (optional `status`), `POST /api/payments/request`, and `POST /api/payments/{request_id}/accept`.
+Receipt: `GET /api/payments/{transaction_id}` (sender or receiver only). History: `GET /api/payments/history` with optional `status` and `direction` filters. Payment requests: `GET /api/payments/requests` (optional `status`), `POST /api/payments/request`, and `POST /api/payments/{request_id}/accept` (conditional `pending` guard; a second accept returns `409`).
 
 ## Live provider guard
 
-`POST /api/payments/provider/webhook` returns `503 {"detail": "Live payment provider is disabled", "code": "payment_provider_disabled"}` unless `LIVE_PAYMENT_PROVIDER_ENABLED=true`. Even when enabled, events require a valid `X-Provider-Signature` (HMAC-SHA256 using `LIVE_PAYMENT_PROVIDER_SECRET`); invalid signatures return `401` and are logged to `payment_provider_events`. A successful real payment is never claimed without a signed provider event.
+`POST /api/payments/provider/webhook` returns `503 {"detail": "Live payment provider is disabled", "code": "payment_provider_disabled"}` unless `LIVE_PAYMENT_PROVIDER_ENABLED=true`. Enabling it requires a >=32-character `LIVE_PAYMENT_PROVIDER_SECRET` at startup. Events require a valid `X-Provider-Signature` (HMAC-SHA256 hex, optionally `sha256=`-prefixed, over the raw body or `"{X-Provider-Timestamp}." + raw_body` when the timestamp header is provided; timestamp skew max 5 minutes). Invalid signatures return `401`; bodies over 64 KB return `413`; event payloads stored in `payment_provider_events` are PII-redacted (keys matching password/secret/token/authorization/api_key/phone/email/card/upi/account_number are replaced with `[redacted]`). The endpoint only acknowledges signed events; it never settles balances or claims a real payment. See [SECURITY.md](SECURITY.md).
 
 ## Fictional hackathon demo accounts
 
-`POST /api/auth/demo-accounts` creates/returns two clearly labelled fictional accounts:
+In development, `POST /api/auth/demo-accounts` creates/returns two clearly labelled fictional accounts (all demo endpoints return `403` when `ENVIRONMENT=production`):
 
 | Label | Email | Starting virtual balance |
 |---|---|---|

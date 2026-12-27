@@ -94,6 +94,8 @@ async def provider_webhook(request: Request, db: Session = Depends(get_db)):
             content={"detail": "Live payment provider is disabled", "code": "payment_provider_disabled"},
         )
     raw = await request.body()
+    if len(raw) > 65536:
+        raise HTTPException(status_code=413, detail="Webhook payload too large")
     try:
         event = ProviderWebhookEvent.model_validate_json(raw)
     except ValidationError:
@@ -102,7 +104,12 @@ async def provider_webhook(request: Request, db: Session = Depends(get_db)):
         )
         raise HTTPException(status_code=401, detail="Invalid provider signature")
 
-    valid = qr_service.verify_provider_signature(raw, request.headers.get("X-Provider-Signature"))
+    timestamp = request.headers.get("X-Provider-Timestamp")
+    valid = qr_service.verify_provider_signature(
+        raw,
+        request.headers.get("X-Provider-Signature"),
+        timestamp=timestamp,
+    )
     qr_service.log_provider_event(
         db, event.provider, event.event_id, event.model_dump(), valid,
         "acknowledged" if valid else "rejected",

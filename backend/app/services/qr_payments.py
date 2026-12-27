@@ -297,6 +297,12 @@ def initiate_payment(db: Session, sender: User, payload: Any) -> dict[str, Any]:
         if existing is not None:
             if existing.sender_id != sender.id:
                 raise HTTPException(status_code=409, detail="Idempotency key has already been used")
+            if (
+                existing.receiver_id != payload.receiver_id
+                or q2(existing.amount) != q2(payload.amount)
+                or (existing.description or "") != ((payload.description or "").strip() or None)
+            ):
+                raise HTTPException(status_code=409, detail="Idempotency key was reused with different payment details")
             return _initiate_response(existing, receiver)
 
     if payload.qr_token_id is not None:
@@ -595,6 +601,18 @@ def accept_payment_request(db: Session, receiver: User, request_id: int) -> dict
 
     try:
         with db.begin_nested():
+            # Conditional status guard prevents concurrent double acceptance / double debit.
+            guard = db.execute(
+                update(PaymentRequest)
+                .where(
+                    PaymentRequest.id == pr.id,
+                    PaymentRequest.receiver_id == receiver.id,
+                    PaymentRequest.status == "pending",
+                )
+                .values(status="accepted", responded_at=utcnow())
+            )
+            if guard.rowcount != 1:
+                raise HTTPException(status_code=409, detail="This payment request has already been responded to")
             tx = PaymentTransaction(
                 reference=_new_reference(db),
                 sender_id=pr.requester_id,
@@ -608,8 +626,6 @@ def accept_payment_request(db: Session, receiver: User, request_id: int) -> dict
             db.add(tx)
             db.flush()
             sender_after, receiver_after, linked_ids = _settle_transaction(db, tx, receiver.id)
-            pr.status = "accepted"
-            pr.responded_at = utcnow()
             _audit(db, receiver.id, "payment_request_accept", {
                 "request_id": pr.id, "transaction_id": tx.id, "reference": tx.reference,
             })
@@ -626,11 +642,48 @@ def live_provider_enabled() -> bool:
     return os.getenv("LIVE_PAYMENT_PROVIDER_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def verify_provider_signature(raw_body: bytes, signature: str | None) -> bool:
+REDACTED_KEYS = re.compile(
+    r"(password|secret|token|authorization|api[_-]?key|phone|email|card|upi|account[_-]?number)", re.I
+)
+
+
+def _redact_event_payload(value: Any, depth: int = 0) -> Any:
+    if depth > 4:
+        return "[truncated]"
+    if isinstance(value, dict):
+        return {
+            str(k)[:60]: ("[redacted]" if REDACTED_KEYS.search(str(k)) else _redact_event_payload(v, depth + 1))
+            for k, v in list(value.items())[:40]
+        }
+    if isinstance(value, list):
+        return [_redact_event_payload(item, depth + 1) for item in value[:20]]
+    if isinstance(value, str):
+        return value[:300]
+    return value
+
+
+def verify_provider_signature(
+    raw_body: bytes,
+    signature: str | None,
+    timestamp: str | None = None,
+    *,
+    now: float | None = None,
+) -> bool:
     secret = os.getenv("LIVE_PAYMENT_PROVIDER_SECRET", "").strip()
-    if not secret or not signature:
+    if len(secret) < 32 or not signature or len(signature) > 128:
         return False
-    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    signed_body = raw_body
+    if timestamp is not None:
+        try:
+            ts = int(timestamp)
+        except (TypeError, ValueError):
+            return False
+        import time
+
+        if abs((now if now is not None else time.time()) - ts) > 300:
+            return False
+        signed_body = f"{ts}.".encode("ascii") + raw_body
+    expected = hmac.new(secret.encode("utf-8"), signed_body, hashlib.sha256).hexdigest()
     provided = signature.strip().removeprefix("sha256=")
     return hmac.compare_digest(expected, provided)
 
@@ -645,7 +698,7 @@ def log_provider_event(
     row = PaymentProviderEvent(
         provider=provider,
         event_id=event_id,
-        payload_json=json.dumps(payload, default=str),
+        payload_json=json.dumps(_redact_event_payload(payload), default=str)[:4000],
         signature_valid=signature_valid,
         status=event_status,
     )

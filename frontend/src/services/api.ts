@@ -98,9 +98,26 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
   unauthorizedHandler = handler;
 }
 
+function isExpiredJwt(token: string): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false; // opaque test/dev token
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))) as { exp?: number };
+    return typeof payload.exp === 'number' && payload.exp <= Math.floor(Date.now() / 1000);
+  } catch {
+    return true; // malformed token should never be sent
+  }
+}
+
 export function getToken(): string | null {
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (token && isExpiredJwt(token)) {
+      localStorage.removeItem(TOKEN_KEY);
+      return null;
+    }
+    return token;
   } catch {
     return null;
   }
@@ -226,7 +243,7 @@ export const api = {
       skipUnauthorizedRedirect: true,
     }),
 
-  login: (body: { email: string; password: string }) =>
+  login: (body: { email: string; password: string; mfa_code?: string }) =>
     request<AuthResponse>('/api/auth/login', {
       method: 'POST',
       body,
@@ -238,6 +255,20 @@ export const api = {
 
   me: () => request<User>('/api/auth/me'),
   logout: () => request<OkResponse>('/api/auth/logout', { method: 'POST' }),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    request<AuthResponse & { revoked_sessions: number }>('/api/auth/change-password', {
+      method: 'POST',
+      body,
+    }),
+  mfaStatus: () => request<{ enabled: boolean; pending_setup: boolean }>('/api/auth/mfa/status'),
+  mfaSetup: () =>
+    request<{ secret: string; otpauth_uri: string; recovery_codes: string[]; note: string }>(
+      '/api/auth/mfa/setup',
+      { method: 'POST', body: {} },
+    ),
+  mfaEnable: (code: string) => request<{ ok: boolean; enabled: boolean }>('/api/auth/mfa/enable', { method: 'POST', body: { code } }),
+  mfaDisable: (body: { password: string; code: string }) =>
+    request<{ ok: boolean; enabled: boolean }>('/api/auth/mfa/disable', { method: 'POST', body }),
 
   /* ---------------- Dashboard ---------------- */
   getDashboard: () => request<DashboardResponse>('/api/dashboard'),

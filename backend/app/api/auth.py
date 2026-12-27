@@ -1,27 +1,63 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import log_action
 from app.core.config import get_settings
-from app.core.rate_limit import rate_limit
-from app.core.security import create_access_token, get_current_user, hash_password, verify_password
+from app.core.mfa import (
+    decrypt_secret, encrypt_secret, generate_recovery_codes, generate_totp_secret,
+    otpauth_uri, verify_recovery_code, verify_totp,
+)
+from app.core.rate_limit import auth_rate_limit, rate_limit
+from app.core.security import (
+    get_current_user, hash_password, issue_session, revoke_all_sessions,
+    revoke_session, verify_password,
+)
 from app.database import get_db
 from app.database.base import q2
-from app.models.entities import User, UserPreference
-from app.schemas.models import LoginRequest, RegisterRequest, TokenResponse, UserOut
+from app.models.entities import (
+    MFAEnrollment, RecoveryCode, User, UserPreference, UserSession, utcnow,
+)
+from app.schemas.models import (
+    ChangePasswordRequest, LoginRequest, MFACodeRequest, MFADisableRequest,
+    MFASetupResponse, MFAStatusResponse, RegisterRequest, TokenResponse, UserOut,
+)
 from app.services import qr_payments as qr_service
 from app.services.demo import DEMO_ACCOUNT_PASSWORD, DEMO_QR_ACCOUNTS, ensure_demo_qr_accounts, ensure_demo_user, reset_demo_data
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
+LOCKOUT_THRESHOLD = 5
+LOCKOUT_MINUTES = 15
+_DUMMY_HASH = hash_password("UnusedDummyPassword@2026")
 
-def _token_for(user: User) -> TokenResponse:
-    return TokenResponse(access_token=create_access_token(user.id), user=UserOut.model_validate(user))
+
+def _token_for(db: Session, user: User, request: Request) -> TokenResponse:
+    return TokenResponse(access_token=issue_session(db, user, request), user=UserOut.model_validate(user))
 
 
-@router.post("/auth/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(rate_limit())])
-def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+def _active_mfa(db: Session, user_id: int) -> MFAEnrollment | None:
+    return db.scalar(
+        select(MFAEnrollment).where(MFAEnrollment.user_id == user_id, MFAEnrollment.enabled.is_(True))
+    )
+
+
+def _record_failed_login(db: Session, user: User) -> None:
+    now = utcnow()
+    count = int(user.failed_login_count or 0) + 1
+    user.failed_login_count = count
+    if count >= LOCKOUT_THRESHOLD:
+        user.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
+        log_action(db, user.id, "auth_lockout", "users", user.id, {"failures": count})
+    else:
+        db.commit()
+    log_action(db, user.id, "login_failed", "users", user.id, {"failures": count})
+
+
+@router.post("/auth/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(auth_rate_limit())])
+def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)):
     if db.scalar(select(User).where(User.email == payload.email)):
         raise HTTPException(status_code=409, detail="An account with this email already exists")
     user = User(name=payload.name.strip(), email=payload.email, password_hash=hash_password(payload.password))
@@ -31,28 +67,78 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
     log_action(db, user.id, "register", "users", user.id)
-    return _token_for(user)
+    return _token_for(db, user, request)
 
 
-@router.post("/auth/login", response_model=TokenResponse, dependencies=[Depends(rate_limit())])
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+@router.post("/auth/login", response_model=TokenResponse, dependencies=[Depends(auth_rate_limit())])
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == payload.email))
-    if user is None or not verify_password(payload.password, user.password_hash) or not user.is_active:
+    now = utcnow()
+    if user is not None and user.is_demo and get_settings().is_production:
+        raise HTTPException(status_code=403, detail="Demo accounts are disabled in production")
+    if user is not None and user.locked_until is not None and user.locked_until > now:
+        raise HTTPException(status_code=429, detail="Account temporarily locked; try again later")
+    password_ok = verify_password(payload.password, user.password_hash if user else _DUMMY_HASH)
+    if user is None or not user.is_active or not password_ok:
+        if user is not None and user.is_active:
+            _record_failed_login(db, user)
         raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    mfa = _active_mfa(db, user.id)
+    if mfa is not None:
+        code = (payload.mfa_code or "").strip()
+        if not code:
+            raise HTTPException(status_code=403, detail={"code": "mfa_required", "message": "MFA code required"})
+        if not verify_totp(decrypt_secret(mfa.secret_ciphertext), code):
+            code_index = verify_recovery_code(
+                code,
+                list(db.scalars(
+                    select(RecoveryCode.code_hash)
+                    .where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None))
+                    .order_by(RecoveryCode.id)
+                )),
+            )
+            if code_index is None:
+                log_action(db, user.id, "mfa_challenge_failed", "users", user.id)
+                raise HTTPException(status_code=401, detail="Invalid MFA code")
+            # Conditional single-use guard prevents concurrent recovery-code replay.
+            rows = db.scalars(
+                select(RecoveryCode)
+                .where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None))
+                .order_by(RecoveryCode.id)
+            ).all()
+            guard = db.execute(
+                update(RecoveryCode)
+                .where(RecoveryCode.id == rows[code_index].id, RecoveryCode.used_at.is_(None))
+                .values(used_at=utcnow())
+            )
+            if guard.rowcount != 1:
+                raise HTTPException(status_code=401, detail="Invalid MFA code")
+            log_action(db, user.id, "mfa_recovery_used", "users", user.id, {"remaining": max(0, len(rows) - 1)})
+        else:
+            log_action(db, user.id, "mfa_verified", "users", user.id)
+
+    user.failed_login_count = 0
+    user.locked_until = None
+    db.commit()
     log_action(db, user.id, "login", "users", user.id)
-    return _token_for(user)
+    return _token_for(db, user, request)
 
 
-@router.post("/auth/demo", response_model=TokenResponse, dependencies=[Depends(rate_limit())])
-def demo_login(db: Session = Depends(get_db)):
-    """Sign in to the clearly labelled fictional sample student account."""
+@router.post("/auth/demo", response_model=TokenResponse, dependencies=[Depends(auth_rate_limit())])
+def demo_login(request: Request, db: Session = Depends(get_db)):
+    """Sign in to the clearly labelled fictional sample student account (development only)."""
+    if get_settings().is_production:
+        raise HTTPException(status_code=403, detail="Demo accounts are disabled in production")
     user = ensure_demo_user(db)
-    return _token_for(user)
+    return _token_for(db, user, request)
 
 
-@router.post("/auth/demo-accounts", dependencies=[Depends(rate_limit())])
-def demo_accounts(db: Session = Depends(get_db)):
+@router.post("/auth/demo-accounts", dependencies=[Depends(auth_rate_limit())])
+def demo_accounts(request: Request, db: Session = Depends(get_db)):
     """Return tokens for both clearly labelled fictional QR demo accounts (simulated only)."""
+    if get_settings().is_production:
+        raise HTTPException(status_code=403, detail="Demo account tokens are disabled in production")
     accounts = ensure_demo_qr_accounts(db)
     return {
         "accounts": [
@@ -60,7 +146,7 @@ def demo_accounts(db: Session = Depends(get_db)):
                 "label": spec["label"],
                 "email": spec["email"],
                 "password": get_settings().demo_password or DEMO_ACCOUNT_PASSWORD,
-                "token": create_access_token(user.id),
+                "token": issue_session(db, user, request),
                 "virtual_balance": str(q2(qr_service.find_profile(db, user.id).virtual_balance)),
             }
             for spec, user in zip(DEMO_QR_ACCOUNTS, accounts)
@@ -71,8 +157,8 @@ def demo_accounts(db: Session = Depends(get_db)):
 
 @router.post("/demo/reset", dependencies=[Depends(rate_limit())])
 def demo_reset(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if not current_user.is_demo:
-        raise HTTPException(status_code=403, detail="Demo reset is only available on the sample student account")
+    if not current_user.is_demo or get_settings().is_production:
+        raise HTTPException(status_code=403, detail="Demo reset is unavailable for this environment/account")
     reset_demo_data(db)
     log_action(db, current_user.id, "demo_reset", "users", current_user.id)
     return {
@@ -88,6 +174,124 @@ def me(current_user: User = Depends(get_current_user)):
 
 
 @router.post("/auth/logout")
-def logout(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def logout(request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    revoke_session(db, getattr(request.state, "session_jti", ""), current_user.id)
     log_action(db, current_user.id, "logout", "users", current_user.id)
-    return {"ok": True, "message": "Signed out. Discard the local session token."}
+    return {"ok": True, "message": "Signed out. The server-side session has been revoked."}
+
+
+@router.post("/auth/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.is_demo:
+        raise HTTPException(status_code=403, detail="Demo account password cannot be changed")
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(status_code=403, detail="Incorrect current password")
+    if verify_password(payload.new_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="New password must differ from the current password")
+    current_user.password_hash = hash_password(payload.new_password)
+    current_user.password_changed_at = utcnow()
+    current_user.session_version += 1
+    current_user.failed_login_count = 0
+    current_user.locked_until = None
+    db.commit()
+    revoked = revoke_all_sessions(db, current_user.id)
+    db.refresh(current_user)
+    log_action(db, current_user.id, "password_changed", "users", current_user.id, {"revoked_sessions": revoked})
+    return {"ok": True, "revoked_sessions": revoked, **_token_for(db, current_user, request).model_dump()}
+
+
+@router.get("/auth/mfa/status", response_model=MFAStatusResponse)
+def mfa_status(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = db.get(MFAEnrollment, current_user.id)
+    return MFAStatusResponse(
+        enabled=bool(row and row.enabled),
+        pending_setup=bool(row and not row.enabled),
+    )
+
+
+@router.post("/auth/mfa/setup", response_model=MFASetupResponse, dependencies=[Depends(rate_limit(10))])
+def mfa_setup(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if current_user.is_demo:
+        raise HTTPException(status_code=403, detail="MFA is not available on the demo account")
+    secret = generate_totp_secret()
+    row = db.get(MFAEnrollment, current_user.id)
+    if row is None:
+        row = MFAEnrollment(user_id=current_user.id, secret_ciphertext=encrypt_secret(secret), enabled=False)
+        db.add(row)
+    else:
+        row.secret_ciphertext = encrypt_secret(secret)
+        row.enabled = False
+        row.enabled_at = None
+    db.query(RecoveryCode).filter(RecoveryCode.user_id == current_user.id).delete(synchronize_session="fetch")
+    codes, hashes = generate_recovery_codes()
+    db.add_all([RecoveryCode(user_id=current_user.id, code_hash=h) for h in hashes])
+    db.commit()
+    log_action(db, current_user.id, "mfa_setup_started", "users", current_user.id)
+    return MFASetupResponse(
+        secret=secret,
+        otpauth_uri=otpauth_uri(secret, current_user.email),
+        recovery_codes=codes,
+    )
+
+
+@router.post("/auth/mfa/enable", dependencies=[Depends(rate_limit(10))])
+def mfa_enable(
+    payload: MFACodeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.get(MFAEnrollment, current_user.id)
+    if row is None or row.enabled or not verify_totp(decrypt_secret(row.secret_ciphertext), payload.code):
+        raise HTTPException(status_code=400, detail="Invalid authenticator code or no pending MFA setup")
+    row.enabled = True
+    row.enabled_at = utcnow()
+    db.commit()
+    log_action(db, current_user.id, "mfa_enabled", "users", current_user.id)
+    return {"ok": True, "enabled": True}
+
+
+@router.post("/auth/mfa/disable", dependencies=[Depends(auth_rate_limit())])
+def mfa_disable(
+    payload: MFADisableRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(payload.password, current_user.password_hash):
+        raise HTTPException(status_code=403, detail="Incorrect password")
+    row = _active_mfa(db, current_user.id)
+    if row is None:
+        raise HTTPException(status_code=400, detail="MFA is not enabled")
+    secret = decrypt_secret(row.secret_ciphertext)
+    valid_code = verify_totp(secret, payload.code)
+    if not valid_code:
+        unused = list(db.scalars(
+            select(RecoveryCode.code_hash)
+            .where(RecoveryCode.user_id == current_user.id, RecoveryCode.used_at.is_(None))
+            .order_by(RecoveryCode.id)
+        ))
+        index = verify_recovery_code(payload.code, unused)
+        if index is None:
+            raise HTTPException(status_code=400, detail="Invalid authenticator or recovery code")
+        rows = db.scalars(
+            select(RecoveryCode)
+            .where(RecoveryCode.user_id == current_user.id, RecoveryCode.used_at.is_(None))
+            .order_by(RecoveryCode.id)
+        ).all()
+        guard = db.execute(
+            update(RecoveryCode)
+            .where(RecoveryCode.id == rows[index].id, RecoveryCode.used_at.is_(None))
+            .values(used_at=utcnow())
+        )
+        if guard.rowcount != 1:
+            raise HTTPException(status_code=400, detail="Invalid authenticator or recovery code")
+    row.enabled = False
+    row.enabled_at = None
+    db.query(RecoveryCode).filter(RecoveryCode.user_id == current_user.id).delete(synchronize_session="fetch")
+    db.commit()
+    log_action(db, current_user.id, "mfa_disabled", "users", current_user.id)
+    return {"ok": True, "enabled": False}

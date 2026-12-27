@@ -1,9 +1,10 @@
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
-from sqlalchemy import Numeric, create_engine
+from fastapi import Request
+from sqlalchemy import Numeric, create_engine, event, text
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.types import TypeDecorator
 
 from app.core.config import get_settings
@@ -48,9 +49,28 @@ engine: Engine = make_engine()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
 
-def get_db():
+@event.listens_for(Session, "after_begin")
+def _apply_rls_user_context(session: Session, _transaction: Any, connection: Any) -> None:
+    """Bind each PostgreSQL transaction to the authenticated user id (defense in depth)."""
+    uid = session.info.get("rls_user_id")
+    if uid is None or connection.dialect.name != "postgresql":
+        return
+    connection.execute(text("SELECT set_config('app.current_user_id', :uid, true)"), {"uid": str(uid)})
+
+
+def get_db(request: Request):
+    """Per-request DB session with PostgreSQL RLS context set from the verified JWT subject."""
     db = SessionLocal()
     try:
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            from app.core.security import decode_token_payload
+
+            try:
+                payload = decode_token_payload(auth[7:].strip())
+                db.info["rls_user_id"] = payload["uid"]
+            except Exception:  # noqa: BLE001 - invalid tokens are handled by get_current_user
+                pass
         yield db
     finally:
         db.close()

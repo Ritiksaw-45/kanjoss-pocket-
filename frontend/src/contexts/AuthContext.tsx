@@ -6,7 +6,7 @@ interface AuthContextValue {
   user: User | null;
   token: string | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<User>;
+  login: (email: string, password: string, mfaCode?: string) => Promise<User>;
   register: (name: string, email: string, password: string) => Promise<User>;
   demoLogin: () => Promise<User>;
   demoAccountLogin: (index: 0 | 1) => Promise<User>;
@@ -14,6 +14,7 @@ interface AuthContextValue {
   refreshUser: () => Promise<void>;
   resetDemo: () => Promise<string>;
   deleteAccount: (password: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<number>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -40,7 +41,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     api.setUnauthorizedHandler(clearAuth);
-    return () => api.setUnauthorizedHandler(null);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === api.TOKEN_KEY && !event.newValue) clearAuth();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      api.setUnauthorizedHandler(null);
+      window.removeEventListener('storage', onStorage);
+    };
   }, [clearAuth]);
 
   useEffect(() => {
@@ -66,7 +74,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [token, clearAuth]);
 
   const login = useCallback(
-    async (email: string, password: string) => applyAuth(await api.api.login({ email, password })),
+    async (email: string, password: string, mfaCode?: string) =>
+      applyAuth(await api.api.login({ email, password, ...(mfaCode ? { mfa_code: mfaCode } : {}) })),
     [applyAuth],
   );
   const register = useCallback(
@@ -109,6 +118,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearAuth();
   }, [clearAuth]);
 
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      const response = await api.api.changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      // Server revokes all other sessions and issues a fresh session for this browser.
+      api.setToken(response.access_token);
+      setTokenState(response.access_token);
+      setUser(response.user);
+      return response.revoked_sessions;
+    },
+    [],
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -122,8 +146,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshUser,
       resetDemo,
       deleteAccount,
+      changePassword,
     }),
-    [user, token, loading, login, register, demoLogin, demoAccountLogin, logout, refreshUser, resetDemo, deleteAccount],
+    [user, token, loading, login, register, demoLogin, demoAccountLogin, logout, refreshUser, resetDemo, deleteAccount, changePassword],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

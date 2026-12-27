@@ -6,9 +6,12 @@ from decimal import Decimal
 import fastapi.routing as fastapi_routing
 from pathlib import Path
 
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder as _base_jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -73,6 +76,33 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+if app_settings.allowed_host_list != ["*"]:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=app_settings.allowed_host_list)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    if app_settings.security_headers_enabled:
+        dev_ws = "" if app_settings.is_production else " ws://localhost:5173 ws://127.0.0.1:5173"
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; "
+            "style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' data:; "
+            f"connect-src 'self'{dev_ws}; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+        )
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if request.url.path.startswith("/api"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 for router in (
     auth.router, dashboard.router, wallet.router, budgets.router, payments.router,
@@ -94,7 +124,8 @@ def health():
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(_, exc: Exception):
-    return JSONResponse(status_code=500, content={"detail": "An unexpected server error occurred.", "error_type": type(exc).__name__})
+    logging.getLogger(__name__).exception("Unhandled application error: %s", type(exc).__name__)
+    return JSONResponse(status_code=500, content={"detail": "An unexpected server error occurred."})
 
 
 # Serve the built frontend (phone/standalone mode) when frontend_dist is present next to the repo root.

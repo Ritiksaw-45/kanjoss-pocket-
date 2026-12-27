@@ -4,9 +4,15 @@ from datetime import date as DateType, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+import json
+import re
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import get_settings
+from app.core.security import validate_password_strength
+
+IDEMPOTENCY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{4,120}$")
 
 CATEGORIES = ("Food", "Travel", "Education", "Shopping", "Entertainment", "Other")
 EXPENSE_CATEGORIES = CATEGORIES
@@ -60,22 +66,59 @@ def non_negative_money(v: Any) -> Decimal:
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: str = Field(min_length=5, max_length=255)
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=10, max_length=128)
 
     @field_validator("email")
     @classmethod
     def normalize_email(cls, v: str) -> str:
         return v.strip().lower()
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, v: str) -> str:
+        return validate_password_strength(v)
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=255)
+    password: str = Field(min_length=1, max_length=128)
+    mfa_code: str | None = Field(default=None, max_length=20)
 
     @field_validator("email")
     @classmethod
     def normalize_email(cls, v: str) -> str:
         return v.strip().lower()
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=10, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_password_strength(cls, v: str) -> str:
+        return validate_password_strength(v)
+
+
+class MFACodeRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=20)
+
+
+class MFADisableRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+    code: str = Field(min_length=6, max_length=20)
+
+
+class MFASetupResponse(BaseModel):
+    secret: str
+    otpauth_uri: str
+    recovery_codes: list[str]
+    note: str = "Store these recovery codes offline; they are shown only once."
+
+
+class MFAStatusResponse(BaseModel):
+    enabled: bool
+    pending_setup: bool = False
 
 
 class UserOut(ORMModel):
@@ -324,6 +367,13 @@ class PrismClassifyRequest(BaseModel):
     kind: Literal["expense_category", "budget_status", "game_outcome", "intent"]
     text: str | None = Field(default=None, max_length=4000)
     state: dict[str, Any] | None = None
+
+    @field_validator("state")
+    @classmethod
+    def check_state_size(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        if v is not None and len(json.dumps(v, default=str)) > 4000:
+            raise ValueError("Classification state is too large")
+        return v
 
 
 # ---------- Game ----------
@@ -581,10 +631,24 @@ class PaymentInitiateRequest(BaseModel):
     def check_amount(cls, v: Decimal) -> Decimal:
         return positive_money(v)
 
+    @field_validator("idempotency_key")
+    @classmethod
+    def check_idempotency_key(cls, v: str | None) -> str | None:
+        if v is not None and not IDEMPOTENCY_PATTERN.fullmatch(v):
+            raise ValueError("Invalid idempotency key format")
+        return v
+
 
 class PaymentConfirmRequest(BaseModel):
     transaction_id: int
     idempotency_key: str | None = Field(default=None, min_length=4, max_length=120)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def check_idempotency_key(cls, v: str | None) -> str | None:
+        if v is not None and not IDEMPOTENCY_PATTERN.fullmatch(v):
+            raise ValueError("Invalid idempotency key format")
+        return v
 
 
 class PaymentRequestCreate(BaseModel):

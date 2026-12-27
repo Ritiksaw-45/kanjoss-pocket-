@@ -16,7 +16,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.ai import mayura, prism
+from app.ai import gateway, mayura, prism
 from app.ai.sarvam_client import SarvamError, get_settings, post_sarvam
 from app.financial.engine import (
     budget_out,
@@ -196,25 +196,29 @@ def deterministic_answer(intent: str, facts: dict[str, Any], question: str) -> s
     )
 
 
-def llm_answer(english_question: str, facts: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+def llm_answer(
+    english_question: str, facts: dict[str, Any], *, intent: str = "other"
+) -> tuple[str | None, dict[str, Any] | None]:
     settings = get_settings()
     if not settings.sarvam_configured:
         return None, {"code": "missing_configuration", "message": "SARVAM_API_KEY not configured; deterministic explainer used."}
+    minimal = gateway.minimal_facts(intent, facts)
     system = (
-        "You are MAYURA AI, a friendly financial-literacy assistant inside Kanjoos Pocket AI for students.\n"
+        gateway.system_preamble()
+        + "You are MAYURA AI, a friendly financial-literacy assistant inside Kanjoos Pocket AI for students.\n"
         "Rules: (1) Use ONLY the verified user facts provided as JSON to answer personal money questions. "
         "Never invent, estimate, or guess balances, transactions, or payments. If a fact is missing, say so.\n"
         "(2) Clearly distinguish tracked wallet balance from remaining budget.\n"
         "(3) Give simple, short, encouraging explanations suitable for a beginner.\n"
         "(4) No real investment advice, no guaranteed returns, no predictions; market content is educational.\n"
         "(5) Your answer is in plain English and will be translated by a separate translation service.\n"
-        f"Verified facts: {_facts_to_text(facts)}"
+        + gateway.facts_block(minimal)
     )
     payload = {
         "model": settings.sarvam_chat_model,
         "messages": [
             {"role": "system", "content": system},
-            {"role": "user", "content": english_question},
+            {"role": "user", "content": gateway.wrap_untrusted_question(english_question)},
         ],
         "temperature": 0.2,
         "max_tokens": 600,
@@ -227,7 +231,7 @@ def llm_answer(english_question: str, facts: dict[str, Any]) -> tuple[str | None
         content = (choices[0].get("message") or {}).get("content")
         if not isinstance(content, str) or not content.strip():
             raise SarvamError("invalid_response", "Sarvam chat returned empty content.", 502)
-        return content.strip(), None
+        return gateway.validate_model_output(content, gateway.verified_amounts(minimal))
     except SarvamError as exc:
         return None, exc.to_dict()
 
@@ -238,6 +242,26 @@ def respond(db: Session, user_id: int, message: str, language: str) -> dict[str,
     detected = language
     translation_in = {"applied": False, "direction": None, "model": None, "error": None}
     translation_out = {"applied": False, "direction": None, "model": None, "error": None}
+
+    # Step 1: input guardrail before any outbound model call.
+    sanitized = gateway.sanitize_user_input(message)
+    if gateway.detect_prompt_injection(sanitized):
+        return {
+            "user_message": user_display,
+            "assistant_message": gateway.REFUSAL_MESSAGE,
+            "english_answer": gateway.REFUSAL_MESSAGE,
+            "language": language,
+            "source_language": language,
+            "detected_language": detected,
+            "intent": "safety_refusal",
+            "translation": {
+                "applied": False, "direction": None, "model": None,
+                "incoming": translation_in, "outgoing": translation_out, "error": None,
+            },
+            "generation_source": "prompt_injection_guardrail",
+            "generation_error": {"code": "prompt_injection_blocked", "message": "Untrusted instructions were not sent to the model."},
+            "computed_facts": {},
+        }
 
     # Step 2: translate source -> English
     incoming = mayura.language_to_english(message, language)
@@ -257,9 +281,11 @@ def respond(db: Session, user_id: int, message: str, language: str) -> dict[str,
     intent = detect_intent(english_question)
     facts = gather_facts(db, user_id, intent)
 
-    # Step 5: explanation
-    english_answer, gen_error = llm_answer(english_question, facts)
+    # Step 5: explanation (minimal facts only, validated output)
+    english_answer, gen_error = llm_answer(english_question, facts, intent=intent)
     generation_source = "sarvam_chat" if english_answer else "deterministic_grounded"
+    if gen_error and gen_error.get("code") == "output_guardrail":
+        generation_source = "output_guardrail_fallback"
     if not english_answer:
         english_answer = deterministic_answer(intent, facts, english_question)
 

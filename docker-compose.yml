@@ -5,7 +5,13 @@ services:
       - "8000:8000"
     environment:
       DATABASE_URL: ${DATABASE_URL:-sqlite:////data/kanjoos.db}
-      AUTH_SECRET: ${AUTH_SECRET:-dev-only-insecure-secret-change-in-production-32chars}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to a unique random 32+ character value}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      SECURITY_HEADERS_ENABLED: ${SECURITY_HEADERS_ENABLED:-true}
+      AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-10}
+      LIVE_PAYMENT_PROVIDER_ENABLED: ${LIVE_PAYMENT_PROVIDER_ENABLED:-false}
+      LIVE_PAYMENT_PROVIDER_SECRET: ${LIVE_PAYMENT_PROVIDER_SECRET:-}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       SARVAM_CHAT_MODEL: ${SARVAM_CHAT_MODEL:-sarvam-105b}
       SARVAM_TRANSLATE_WIDER_LANGUAGES: ${SARVAM_TRANSLATE_WIDER_LANGUAGES:-false}
@@ -36,7 +42,7 @@ services:
     environment:
       POSTGRES_DB: kanjoos
       POSTGRES_USER: kanjoos
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a unique database password}
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:

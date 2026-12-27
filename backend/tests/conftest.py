@@ -18,6 +18,7 @@ os.environ["SARVAM_API_KEY"] = "test-sarvam-key-never-sent-to-browser"
 os.environ["AUTH_SECRET"] = "test-secret-32-chars-at-least-for-jwt"
 os.environ["RATE_LIMIT_PER_MINUTE"] = "10000"
 os.environ["AI_RATE_LIMIT_PER_MINUTE"] = "10000"
+os.environ["AUTH_RATE_LIMIT_PER_MINUTE"] = "10000"
 
 from app.core.rate_limit import _hits  # noqa: E402
 from app.database import Base, get_db  # noqa: E402

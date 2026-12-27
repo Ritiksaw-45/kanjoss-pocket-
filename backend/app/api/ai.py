@@ -58,7 +58,10 @@ def chat(payload: ChatRequest, current_user: User = Depends(get_current_user), d
     )
     db.add(assistant_msg)
     db.commit()
-    log_action(db, uid, "ai_chat", "ai_conversations", conv.id, {"intent": result.get("intent")})
+    audit_detail = {"intent": result.get("intent"), "generation_source": result.get("generation_source")}
+    log_action(db, uid, "ai_chat", "ai_conversations", conv.id, audit_detail)
+    if result.get("generation_source") in ("prompt_injection_guardrail", "output_guardrail_fallback"):
+        log_action(db, uid, "ai_guardrail_triggered", "ai_conversations", conv.id, audit_detail)
     return {"conversation_id": conv.id, "created_at": assistant_msg.created_at, **result}
 
 

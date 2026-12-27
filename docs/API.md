@@ -4,15 +4,16 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 
 ## Conventions
 
-- Auth: `Authorization: Bearer <access_token>` (JWT, bcrypt-verified credentials). Register or log in via `/api/auth/register`, `/api/auth/login`, `/api/auth/demo`, or `/api/auth/demo-accounts` (two fictional QR payment accounts).
+- Auth: `Authorization: Bearer <access_token>` — a revocable JWT session bound to a `user_sessions` row (`jti`, `sv`). Credentials are bcrypt-verified; registration requires a >=10-character password with upper, lower, and digit. Register or log in via `/api/auth/register` or `/api/auth/login` (with optional `mfa_code` when MFA is enabled); `/api/auth/demo` and `/api/auth/demo-accounts` (two fictional QR accounts) are development-only and return `403` in production.
 - All monetary amounts are JSON strings with exactly two decimals (`"6150.00"`); backend computes with `Decimal`.
 - Dates are `YYYY-MM-DD`, timestamps are ISO-8601.
-- Errors return `{"detail": "..."}` with appropriate 4xx/5xx status codes.
-- Every user-scoped query filters by `user_id`; accessing another user's record returns 404.
-- Rate limits: general API `RATE_LIMIT_PER_MINUTE` (default 120/min), AI endpoints `AI_RATE_LIMIT_PER_MINUTE` (default 30/min).
+- Errors return `{"detail": "..."}` with appropriate 4xx/5xx status codes. Unhandled errors return only `{"detail": "An unexpected server error occurred."}`.
+- Every user-scoped query filters by `user_id`; accessing another user's record returns 404. On PostgreSQL, Row Level Security policies provide additional defense in depth when the app connects with a non-table-owner role.
+- Rate limits: general API `RATE_LIMIT_PER_MINUTE` (default 120/min), AI endpoints `AI_RATE_LIMIT_PER_MINUTE` (default 30/min), authentication endpoints `AUTH_RATE_LIMIT_PER_MINUTE` (default 10/min). Five failed logins lock an account for 15 minutes.
+- Responses include security headers (CSP, nosniff, frame-ancestors, referrer-policy) and `/api` responses are `Cache-Control: no-store`. See [SECURITY.md](SECURITY.md).
 - Exact request/response JSON shapes are specified in [API_CONTRACT.md](API_CONTRACT.md).
 
-## All 94 `/api` endpoints (plus `/health`)
+## All 99 `/api` endpoints (plus `/health`)
 
 | Method | Path | Tag |
 |---|---|---|
@@ -23,6 +24,11 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 | POST | `/api/demo/reset` | auth |
 | GET | `/api/auth/me` | auth |
 | POST | `/api/auth/logout` | auth |
+| POST | `/api/auth/change-password` | auth |
+| GET | `/api/auth/mfa/status` | auth |
+| POST | `/api/auth/mfa/setup` | auth |
+| POST | `/api/auth/mfa/enable` | auth |
+| POST | `/api/auth/mfa/disable` | auth |
 | GET | `/api/dashboard` | dashboard |
 | GET | `/api/dashboard/analytics` | dashboard |
 | GET | `/api/remaining-money` | dashboard |
@@ -129,4 +135,4 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 
 ## Database
 
-35 app tables (28 PRD tables + `ml_model_artifacts` + 6 `game_*` tables) defined in `backend/app/models/entities.py`, managed by Alembic (`797cb2da8f90_initial_schema_20_tables.py` → `b41e9c2a7d31_add_ml_model_artifacts.py` → `c3f8b1a9d402_add_qr_payments.py` → `d4e5f6a7b8c9_add_wallet_accounts.py` → `e5f6a7b8c9d0_add_game_trading.py` → `f6a7b8c9d0e1_add_game_trade_realized_pnl.py`). SQLite is the local fallback; PostgreSQL works by setting `DATABASE_URL=postgresql+psycopg://...`. See [QR_PAYMENTS.md](QR_PAYMENTS.md) for the simulated payment engine and [README.md](../README.md) for the virtual stock game.
+38 app tables (28 PRD tables + `ml_model_artifacts` + 6 `game_*` tables + `user_sessions`, `mfa_enrollments`, `recovery_codes`) defined in `backend/app/models/entities.py`, managed by Alembic (`797cb2da8f90_initial_schema_20_tables.py` → `b41e9c2a7d31_add_ml_model_artifacts.py` → `c3f8b1a9d402_add_qr_payments.py` → `d4e5f6a7b8c9_add_wallet_accounts.py` → `e5f6a7b8c9d0_add_game_trading.py` → `f6a7b8c9d0e1_add_game_trade_realized_pnl.py` → `a7b8c9d0e1f2_add_auth_security.py` → `b8c9d0e1f2a3_enable_postgres_rls.py`). SQLite is the local fallback; PostgreSQL works by setting `DATABASE_URL=postgresql+psycopg://...` (use a non-table-owner app role in production so RLS is enforced). See [SECURITY.md](SECURITY.md) for the security posture, [QR_PAYMENTS.md](QR_PAYMENTS.md) for the simulated payment engine, and [README.md](../README.md) for the virtual stock game.

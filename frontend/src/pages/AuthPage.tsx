@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ArrowRight, Bot, ShieldCheck, Sparkles, Target, Wallet } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { ApiError } from '../services/api';
 import { useToast } from '../contexts/ToastContext';
 import { Button } from '../components/Button';
 import { Input } from '../components/FormFields';
@@ -18,6 +19,13 @@ const loginSchema = z.object({
 
 const registerSchema = loginSchema.extend({
   name: z.string().min(2, 'Enter your name'),
+  password: z
+    .string()
+    .min(10, 'Password must be at least 10 characters')
+    .max(128, 'Password is too long')
+    .regex(/[a-z]/, 'Include a lowercase letter')
+    .regex(/[A-Z]/, 'Include an uppercase letter')
+    .regex(/\d/, 'Include a number'),
 });
 
 type LoginValues = z.infer<typeof loginSchema>;
@@ -31,6 +39,9 @@ export function AuthPage() {
   const [serverError, setServerError] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
   const [qrDemoLoading, setQrDemoLoading] = useState<0 | 1 | null>(null);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [pendingCredentials, setPendingCredentials] = useState<{ email: string; password: string } | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
 
   useEffect(() => {
     if (!authLoading && user) navigate('/dashboard', { replace: true });
@@ -46,9 +57,33 @@ export function AuthPage() {
       showToast('Welcome back!', 'success');
       navigate('/dashboard', { replace: true });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        const detail = err.detail as { code?: string } | null;
+        if (detail?.code === 'mfa_required') {
+          setMfaRequired(true);
+          setPendingCredentials({ email: values.email, password: values.password });
+          return;
+        }
+      }
       setServerError(errorMessage(err));
     }
   });
+
+  const onMfaSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pendingCredentials) return;
+    setServerError(null);
+    try {
+      await login(pendingCredentials.email, pendingCredentials.password, mfaCode.trim());
+      setMfaRequired(false);
+      setPendingCredentials(null);
+      setMfaCode('');
+      showToast('Welcome back!', 'success');
+      navigate('/dashboard', { replace: true });
+    } catch (err) {
+      setServerError(errorMessage(err));
+    }
+  };
 
   const onRegister = registerForm.handleSubmit(async (values) => {
     setServerError(null);
@@ -152,7 +187,31 @@ export function AuthPage() {
             </p>
           )}
 
-          {mode === 'login' ? (
+          {mode === 'login' && mfaRequired ? (
+            <form onSubmit={(e) => void onMfaSubmit(e)} className="space-y-4">
+              <p className="text-sm text-muted">
+                Enter the 6-digit code from your authenticator app, or an unused recovery code.
+              </p>
+              <Input
+                label="Authenticator or recovery code"
+                type="text"
+                autoComplete="one-time-code"
+                placeholder="123456"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+              />
+              <Button type="submit" fullWidth size="lg" disabled={mfaCode.trim().length < 6}>
+                Verify and log in <ArrowRight className="h-4 w-4" />
+              </Button>
+              <Button type="button" variant="ghost" size="sm" fullWidth onClick={() => {
+                setMfaRequired(false);
+                setPendingCredentials(null);
+                setMfaCode('');
+              }}>
+                Use a different account
+              </Button>
+            </form>
+          ) : mode === 'login' ? (
             <form onSubmit={(e) => void onLogin(e)} className="space-y-4">
               <Input
                 label="Email"
@@ -195,7 +254,7 @@ export function AuthPage() {
                 label="Password"
                 type="password"
                 autoComplete="new-password"
-                placeholder="At least 6 characters"
+                placeholder="10+ chars with upper, lower and number"
                 error={registerForm.formState.errors.password?.message}
                 {...registerForm.register('password')}
               />

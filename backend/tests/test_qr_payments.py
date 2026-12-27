@@ -329,20 +329,42 @@ def test_provider_webhook_disabled_and_signature_check(client, db_session, monke
 
     # When explicitly enabled, unsigned/invalid events are rejected and logged, never settled.
     monkeypatch.setenv("LIVE_PAYMENT_PROVIDER_ENABLED", "true")
-    monkeypatch.setenv("LIVE_PAYMENT_PROVIDER_SECRET", "test-webhook-secret")
+    secret = "test-webhook-secret-with-at-least-32-characters"
+    monkeypatch.setenv("LIVE_PAYMENT_PROVIDER_SECRET", secret)
     bad = client.post("/api/payments/provider/webhook", json=body, headers={"X-Provider-Signature": "bad"})
     assert bad.status_code == 401
     logged = db_session.scalar(select(PaymentProviderEvent).where(PaymentProviderEvent.event_id == "evt-1"))
     assert logged is not None and logged.signature_valid is False and logged.status == "rejected"
 
     raw = json.dumps(body).encode("utf-8")
-    sig = hmac.new(b"test-webhook-secret", raw, hashlib.sha256).hexdigest()
+    sig = hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
     ok = client.post(
         "/api/payments/provider/webhook", content=raw,
         headers={"Content-Type": "application/json", "X-Provider-Signature": sig},
     )
     assert ok.status_code == 202
     assert ok.json()["status"] == "acknowledged"
+
+    # Timestamped signatures bind the event to a 5-minute replay window and redact PII in logs.
+    import time
+    ts = str(int(time.time()))
+    body2 = {"provider": "external", "event_id": "evt-2", "status": "settled",
+             "payload": {"phone_number": "+919876543210", "api_key": "sensitive"}}
+    raw2 = json.dumps(body2).encode("utf-8")
+    sig2 = hmac.new(secret.encode("utf-8"), f"{ts}.".encode("ascii") + raw2, hashlib.sha256).hexdigest()
+    ok2 = client.post(
+        "/api/payments/provider/webhook", content=raw2,
+        headers={"Content-Type": "application/json", "X-Provider-Timestamp": ts, "X-Provider-Signature": sig2},
+    )
+    assert ok2.status_code == 202
+    stored = db_session.scalar(select(PaymentProviderEvent).where(PaymentProviderEvent.event_id == "evt-2"))
+    assert stored is not None and "sensitive" not in stored.payload_json and "9876543210" not in stored.payload_json
+    stale = str(int(time.time()) - 3600)
+    stale_sig = hmac.new(secret.encode("utf-8"), f"{stale}.".encode("ascii") + raw2, hashlib.sha256).hexdigest()
+    assert client.post(
+        "/api/payments/provider/webhook", content=raw2,
+        headers={"Content-Type": "application/json", "X-Provider-Timestamp": stale, "X-Provider-Signature": stale_sig},
+    ).status_code == 401
 
 
 def test_user_isolation_and_demo_reset(client, db_session, register):

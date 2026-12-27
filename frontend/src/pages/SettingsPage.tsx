@@ -25,7 +25,7 @@ const settingsSchema = z.object({
 type SettingsValues = z.infer<typeof settingsSchema>;
 
 export function SettingsPage() {
-  const { user, logout, resetDemo, deleteAccount } = useAuth();
+  const { user, logout, resetDemo, deleteAccount, changePassword } = useAuth();
   const { language } = useLanguage();
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -34,6 +34,17 @@ export function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [password, setPassword] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [mfaStatus, setMfaStatus] = useState<{ enabled: boolean; pending_setup: boolean } | null>(null);
+  const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpauth_uri: string; recovery_codes: string[] } | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaDisablePassword, setMfaDisablePassword] = useState('');
+
+  useEffect(() => {
+    if (user?.is_demo) return;
+    api.mfaStatus().then(setMfaStatus).catch(() => setMfaStatus(null));
+  }, [user?.is_demo]);
 
   const form = useForm<SettingsValues>({
     resolver: zodResolver(settingsSchema),
@@ -120,6 +131,62 @@ export function SettingsPage() {
     navigate('/login', { replace: true });
   };
 
+  const doChangePassword = async () => {
+    setBusy(true);
+    try {
+      const revoked = await changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      showToast(`Password updated; ${revoked} other session(s) signed out.`, 'success');
+    } catch (err) {
+      showToast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doStartMfa = async () => {
+    setBusy(true);
+    try {
+      setMfaSetup(await api.mfaSetup());
+      setMfaCode('');
+    } catch (err) {
+      showToast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doEnableMfa = async () => {
+    setBusy(true);
+    try {
+      await api.mfaEnable(mfaCode.trim());
+      setMfaStatus({ enabled: true, pending_setup: false });
+      setMfaSetup(null);
+      setMfaCode('');
+      showToast('Two-factor authentication enabled.', 'success');
+    } catch (err) {
+      showToast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doDisableMfa = async () => {
+    setBusy(true);
+    try {
+      await api.mfaDisable({ password: mfaDisablePassword, code: mfaCode.trim() });
+      setMfaStatus({ enabled: false, pending_setup: false });
+      setMfaDisablePassword('');
+      setMfaCode('');
+      showToast('Two-factor authentication disabled.', 'success');
+    } catch (err) {
+      showToast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -195,6 +262,94 @@ export function SettingsPage() {
               <Button variant="outline" size="sm" loading={busy} leftIcon={<RotateCcw className="h-4 w-4" />} onClick={() => void doResetDemo()}>
                 Reset demo data
               </Button>
+            </Card>
+          )}
+
+          {!user?.is_demo && (
+            <Card title="Password & two-factor auth" subtitle="Revocable sessions, optional TOTP authenticator">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={mfaStatus?.enabled ? 'success' : 'warning'}>
+                    {mfaStatus?.enabled ? 'MFA enabled' : 'MFA disabled'}
+                  </Badge>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Input
+                    label="Current password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                  />
+                  <Input
+                    label="New password"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="10+ chars, upper/lower/number"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  loading={busy}
+                  disabled={currentPassword.length === 0 || newPassword.length < 10}
+                  onClick={() => void doChangePassword()}
+                >
+                  Change password & sign out other sessions
+                </Button>
+
+                {!mfaStatus?.enabled && !mfaSetup && (
+                  <Button variant="secondary" size="sm" loading={busy} onClick={() => void doStartMfa()}>
+                    Set up authenticator app (TOTP)
+                  </Button>
+                )}
+
+                {mfaSetup && (
+                  <div className="space-y-2 rounded-xl bg-surface/70 p-3 text-xs">
+                    <p className="font-semibold text-ink">1. Add this secret to your authenticator app</p>
+                    <code className="block break-all text-primary">{mfaSetup.secret}</code>
+                    <p className="font-semibold text-ink">2. Save these one-time recovery codes offline</p>
+                    <code className="block break-all text-ink">{mfaSetup.recovery_codes.join('  ')}</code>
+                    <Input
+                      label="3. Enter the 6-digit code to confirm"
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      placeholder="123456"
+                    />
+                    <Button size="sm" loading={busy} disabled={mfaCode.trim().length < 6} onClick={() => void doEnableMfa()}>
+                      Enable MFA
+                    </Button>
+                  </div>
+                )}
+
+                {mfaStatus?.enabled && (
+                  <div className="flex flex-wrap items-end gap-2">
+                    <Input
+                      label="Password"
+                      type="password"
+                      autoComplete="current-password"
+                      value={mfaDisablePassword}
+                      onChange={(e) => setMfaDisablePassword(e.target.value)}
+                    />
+                    <Input
+                      label="Authenticator / recovery code"
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      placeholder="123456"
+                    />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      loading={busy}
+                      disabled={!mfaDisablePassword || mfaCode.trim().length < 6}
+                      onClick={() => void doDisableMfa()}
+                    >
+                      Disable MFA
+                    </Button>
+                  </div>
+                )}
+              </div>
             </Card>
           )}
 

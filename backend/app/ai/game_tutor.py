@@ -12,7 +12,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.ai import mayura, prism
+from app.ai import gateway, mayura, prism
 from app.ai.assistant import CONCEPTS
 from app.ai.sarvam_client import SarvamError, get_settings, post_sarvam
 from app.financial.engine import remaining_money
@@ -37,6 +37,18 @@ GUARDRAIL_MESSAGE = (
     "guarantee returns, or tell you what to buy or sell with real money. Past patterns do not guarantee future "
     "prices, and all trading here is simulated with delayed or historical educational data. Try asking what a "
     "concept means, how the game works, or for a summary of your virtual portfolio."
+)
+
+ADVICE_KEYWORDS = (
+    "predict", "price will", "guaranteed return", "guaranteed profit", "double my money",
+    "should i buy", "should i sell", "recommend a stock", "which stock should",
+    "invest my real", "real money investment", "buy now and sell",
+)
+
+MINIMAL_GAME_FACT_KEYS = (
+    "is_virtual", "cash", "starting_balance", "holdings_count", "invested",
+    "holdings_value_at_last_execution_price", "unrealized_pnl_at_last_execution_price",
+    "realized_pnl_from_sells", "total_trades", "available_after_commitments", "market_data_note",
 )
 
 SUGGESTED_QUESTIONS = [
@@ -121,12 +133,18 @@ def _deterministic_answer(intent: str, facts: dict[str, Any], question: str) -> 
     )
 
 
+def _minimal_game_facts(facts: dict[str, Any]) -> dict[str, Any]:
+    return {key: facts[key] for key in MINIMAL_GAME_FACT_KEYS if key in facts}
+
+
 def _llm_answer(english_question: str, intent: str, facts: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
     settings = get_settings()
     if not settings.sarvam_configured:
         return None, {"code": "missing_configuration", "message": "SARVAM_API_KEY not configured; deterministic explainer used."}
+    minimal = _minimal_game_facts(facts)
     system = (
-        "You are MAYURA AI, the educational assistant for the virtual Invest & Learn stock market simulation "
+        gateway.system_preamble()
+        + "You are MAYURA AI, the educational assistant for the virtual Invest & Learn stock market simulation "
         "inside Kanjoos Pocket AI for students.\n"
         "Strict rules:\n"
         "(1) Answer in simple, friendly English, 2-5 short sentences.\n"
@@ -138,17 +156,16 @@ def _llm_answer(english_question: str, intent: str, facts: dict[str, Any]) -> tu
         "warning that past patterns do not guarantee future prices when discussing market movements.\n"
         "(5) Do not suggest real-world investment actions.\n"
         f"Decision-tree intent: {intent}\n"
-        f"Verified game facts: {json.dumps(facts, default=str, ensure_ascii=False)}"
+        + gateway.facts_block(minimal)
     )
     payload = {
         "model": settings.sarvam_chat_model,
         "messages": [
             {"role": "system", "content": system},
-            {"role": "user", "content": english_question},
+            {"role": "user", "content": gateway.wrap_untrusted_question(english_question)},
         ],
         "temperature": 0.2,
         "max_tokens": 500,
-        "reasoning_effort": "none",
     }
     try:
         body = post_sarvam("/v2/chat/completions", payload)
@@ -158,7 +175,7 @@ def _llm_answer(english_question: str, intent: str, facts: dict[str, Any]) -> tu
         content = (choices[0].get("message") or {}).get("content")
         if not isinstance(content, str) or not content.strip():
             raise SarvamError("invalid_response", "Sarvam chat returned empty content.", 502)
-        return content.strip(), None
+        return gateway.validate_model_output(content, gateway.verified_amounts(minimal))
     except SarvamError as exc:
         return None, exc.to_dict()
 
@@ -222,6 +239,27 @@ def respond(db: Session, user_id: int, message: str, language: str) -> dict[str,
     translation_in: dict[str, Any] = {"applied": False, "direction": None, "model": None, "error": None}
     translation_out: dict[str, Any] = {"applied": False, "direction": None, "model": None, "error": None}
 
+    sanitized = gateway.sanitize_user_input(message)
+    if gateway.detect_prompt_injection(sanitized):
+        return {
+            "user_message": user_display,
+            "assistant_message": gateway.REFUSAL_MESSAGE,
+            "english_answer": gateway.REFUSAL_MESSAGE,
+            "language": language,
+            "detected_language": detected,
+            "intent": "safety_refusal",
+            "translation": {"applied": False, "direction": None, "model": None, "error": None},
+            "generation_source": "prompt_injection_guardrail",
+            "generation_error": {"code": "prompt_injection_blocked", "message": "Untrusted instructions were not sent to the model."},
+            "computed_facts": {},
+            "decision_tree": {
+                "nodes": ["input_guardrail"],
+                "educational_only": True,
+                "executes_trades": False,
+                "suggested_questions": SUGGESTED_QUESTIONS,
+            },
+        }
+
     # Node 1: Mayura translation into English
     incoming = mayura.language_to_english(message, language)
     english_question = incoming["translated_text"] or message
@@ -262,7 +300,12 @@ def respond(db: Session, user_id: int, message: str, language: str) -> dict[str,
     # Node 4: Guardrail or grounded completions
     generation_source = "deterministic_grounded"
     gen_error = None
-    blocked = bool(guard_info.get("blocked"))
+    # Fail-safe: deterministic keyword guard applies even if Prism is unavailable.
+    local_advice = any(k in english_question.lower() for k in ADVICE_KEYWORDS)
+    blocked = bool(guard_info.get("blocked")) or local_advice
+    if local_advice:
+        guard_info["blocked"] = True
+        guard_info["source"] = "deterministic_advice_guardrail"
     if blocked:
         english_answer = GUARDRAIL_MESSAGE
         generation_source = "educational_guardrail"

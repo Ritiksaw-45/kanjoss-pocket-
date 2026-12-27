@@ -222,10 +222,18 @@ def game_account(current_user: User = Depends(get_current_user), db: Session = D
         settings.game_balance_initialized_from = available
         settings.last_plan_version_seen = settings.expense_plan_version or 0
         db.add(settings)
-        db.commit()
-        db.refresh(account)
-        log_action(db, current_user.id, "game_account_initialized", "game_accounts", account.id,
-                   {"initialized_from": str(available), "is_virtual": True})
+        try:
+            db.commit()
+            db.refresh(account)
+            log_action(db, current_user.id, "game_account_initialized", "game_accounts", account.id,
+                       {"initialized_from": str(available), "is_virtual": True})
+        except IntegrityError:
+            # Concurrent first-use requests: another request initialized the account first.
+            db.rollback()
+            existing = _get_account(db, current_user.id)
+            if existing is None:
+                raise
+            account = existing
 
     if account.last_plan_check is None:
         account.last_plan_check = _utcnow()
