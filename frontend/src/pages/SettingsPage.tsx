@@ -17,6 +17,7 @@ import { Button } from '../components/Button';
 import { Input } from '../components/FormFields';
 import { LanguageSelector } from '../components/LanguageSelector';
 import { Modal } from '../components/Modal';
+import { PhoneSecuritySection } from './PhoneSecuritySection';
 
 const settingsSchema = z.object({
   starting_balance: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid amount'),
@@ -193,6 +194,8 @@ export function SettingsPage() {
         <h1 className="text-2xl font-bold tracking-tight text-ink">Settings</h1>
         <p className="mt-1 text-sm text-muted">Language, notifications, wallet starting point and account controls.</p>
       </div>
+
+      <PhoneSecuritySection onSignedOut={() => navigate('/login', { replace: true })} />
 
       {settings.loading && !settings.data ? <LoadingSpinner /> : settings.error && !settings.data ? (
         <ErrorState message={settings.error} onRetry={settings.reload} />

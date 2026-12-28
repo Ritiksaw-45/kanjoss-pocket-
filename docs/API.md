@@ -4,7 +4,8 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 
 ## Conventions
 
-- Auth: `Authorization: Bearer <access_token>` — a revocable JWT session bound to a `user_sessions` row (`jti`, `sv`). Credentials are bcrypt-verified; registration requires a >=10-character password with upper, lower, and digit. Register or log in via `/api/auth/register` or `/api/auth/login` (with optional `mfa_code` when MFA is enabled); `/api/auth/demo` and `/api/auth/demo-accounts` (two fictional QR accounts) are development-only and return `403` in production.
+- **Auth (phone-first default):** `POST /api/auth/phone/request-otp` + `POST /api/auth/phone/verify` set HttpOnly/SameSite/Secure cookie sessions (`kanjoos_session`, rotating `kanjoos_refresh` at `/api/auth`, readable `kanjoos_csrf`) and also return `access_token`. Browsers send `credentials: 'include'` plus `X-CSRF-Token: <kanjoos_csrf>` on every mutating `/api` call; on 401 call `POST /api/auth/refresh` once. Scripts may still use `Authorization: Bearer <access_token>` backed by the same revocable `user_sessions` row (`jti`, `sv`, `scope`). See [PHONE_AUTH_CONTRACT.md](PHONE_AUTH_CONTRACT.md) and [PHONE_AUTH.md](PHONE_AUTH.md).
+- **Legacy secondary auth:** `POST /api/auth/register` and `/api/auth/login` remain functional with bcrypt passwords (>=10 chars, upper, lower, digit) and optional `mfa_code`. `/api/auth/demo` and `/api/auth/demo-accounts` (fictional QR accounts) are development-only and return `403` in production.
 - All monetary amounts are JSON strings with exactly two decimals (`"6150.00"`); backend computes with `Decimal`.
 - Dates are `YYYY-MM-DD`, timestamps are ISO-8601.
 - Errors return `{"detail": "..."}` with appropriate 4xx/5xx status codes. Unhandled errors return only `{"detail": "An unexpected server error occurred."}`.
@@ -13,7 +14,7 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 - Responses include security headers (CSP, nosniff, frame-ancestors, referrer-policy) and `/api` responses are `Cache-Control: no-store`. See [SECURITY.md](SECURITY.md).
 - Exact request/response JSON shapes are specified in [API_CONTRACT.md](API_CONTRACT.md).
 
-## All 99 `/api` endpoints (plus `/health`)
+## All 121 `/api` endpoints (plus `/health`)
 
 | Method | Path | Tag |
 |---|---|---|
@@ -29,6 +30,23 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 | POST | `/api/auth/mfa/setup` | auth |
 | POST | `/api/auth/mfa/enable` | auth |
 | POST | `/api/auth/mfa/disable` | auth |
+| POST | `/api/auth/phone/request-otp` | phone-auth |
+| POST | `/api/auth/phone/resend` | phone-auth |
+| POST | `/api/auth/phone/verify` | phone-auth |
+| POST | `/api/auth/recovery/start` | phone-auth |
+| POST | `/api/auth/recovery/verify` | phone-auth |
+| POST | `/api/auth/recovery/step-up` | phone-auth |
+| POST | `/api/auth/recovery/step-up/verify` | phone-auth |
+| GET | `/api/auth/security/overview` | phone-auth |
+| GET | `/api/auth/sessions` | phone-auth |
+| POST | `/api/auth/sessions/revoke` | phone-auth |
+| POST | `/api/auth/logout-all` | phone-auth |
+| POST | `/api/auth/phone/change/request` | phone-auth |
+| POST | `/api/auth/phone/change/confirm` | phone-auth |
+| POST | `/api/auth/email/request` | phone-auth |
+| POST | `/api/auth/email/verify` | phone-auth |
+| DELETE | `/api/auth/email/{email_id}` | phone-auth |
+| POST | `/api/auth/refresh` | phone-auth |
 | GET | `/api/dashboard` | dashboard |
 | GET | `/api/dashboard/analytics` | dashboard |
 | GET | `/api/remaining-money` | dashboard |
@@ -84,6 +102,11 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 | GET | `/api/game/market/symbols` | invest-and-learn |
 | GET | `/api/game/market/search` | invest-and-learn |
 | GET | `/api/game/market/quotes` | invest-and-learn |
+| GET | `/api/game/market/quote` | invest-and-learn |
+| POST | `/api/game/portfolio/keep-existing` | invest-and-learn |
+| POST | `/api/game/portfolio/reset` | invest-and-learn |
+| GET | `/api/game/alchemy` | invest-and-learn |
+| POST | `/api/game/alchemy/{lesson_id}/quiz` | invest-and-learn |
 | POST | `/api/game/reset` | invest-and-learn |
 | POST | `/api/game/chat` | invest-and-learn |
 | POST | `/api/game/chat/translate` | invest-and-learn |
@@ -127,12 +150,14 @@ Base URL (local dev): `http://localhost:8000`. Interactive Swagger UI: `/docs`, 
 - `GET /api/payments/requests`: `status=pending|accepted|declined|cancelled`
 - `GET /api/remaining-money`: `days=<int>`
 - `GET /api/game/market`: `symbol`, `range` (e.g. `1mo`, `1y`)
-- `GET /api/game/market/search`: `q` (symbol or company name substring)
+- `GET /api/game/market/search`: `q` (symbol or company name substring), `as_items=true` (`{ items: [...] }` envelope)
 - `GET /api/game/market/quotes`: `symbols` (comma-separated NSE/BSE symbols; empty = all)
-- `GET /api/game/trades`: `limit` (1–200)
+- `GET /api/game/market/quote`: `symbol` (single delayed quote with `as_of`, `is_sample`, `data_error`)
+- `GET /api/game/trades`: `limit` (1–200), `source=virtual`, `as_items=true`
+- `GET /api/game/watchlist`: `as_items=true`
 - `GET /api/reports/monthly`: `month=YYYY-MM`
 - `GET /api/reports/export`: `format=csv|json`
 
 ## Database
 
-38 app tables (28 PRD tables + `ml_model_artifacts` + 6 `game_*` tables + `user_sessions`, `mfa_enrollments`, `recovery_codes`) defined in `backend/app/models/entities.py`, managed by Alembic (`797cb2da8f90_initial_schema_20_tables.py` → `b41e9c2a7d31_add_ml_model_artifacts.py` → `c3f8b1a9d402_add_qr_payments.py` → `d4e5f6a7b8c9_add_wallet_accounts.py` → `e5f6a7b8c9d0_add_game_trading.py` → `f6a7b8c9d0e1_add_game_trade_realized_pnl.py` → `a7b8c9d0e1f2_add_auth_security.py` → `b8c9d0e1f2a3_enable_postgres_rls.py`). SQLite is the local fallback; PostgreSQL works by setting `DATABASE_URL=postgresql+psycopg://...` (use a non-table-owner app role in production so RLS is enforced). See [SECURITY.md](SECURITY.md) for the security posture, [QR_PAYMENTS.md](QR_PAYMENTS.md) for the simulated payment engine, and [README.md](../README.md) for the virtual stock game.
+50 app tables defined in `backend/app/models/entities.py`, managed by Alembic across ten revisions ending at `d0e1f2a3b4c5` (`797cb2da8f90` → `b41e9c2a7d31` → `c3f8b1a9d402` → `d4e5f6a7b8c9` → `e5f6a7b8c9d0` → `f6a7b8c9d0e1` → `a7b8c9d0e1f2` → `b8c9d0e1f2a3` → `c9d0e1f2a4b5_phone_first_auth` → `d0e1f2a3b4c5_invest_learn_portfolio`). The new tables include `users.public_id` (immutable UUID), `user_phone_numbers`, `user_email_addresses`, `authentication_challenges`, `account_recovery_requests`, `phone_change_requests`, `authentication_events`, `security_alerts`, `security_audit_logs`, plus the ported Invest & Learn `virtual_portfolios`, `virtual_trades`, `virtual_watchlist`, `virtual_portfolio_snapshots`, and `virtual_game_reset_logs`. SQLite is the local fallback; PostgreSQL works by setting `DATABASE_URL=postgresql+psycopg://...` (use a non-table-owner app role in production so RLS is enforced). See [SECURITY.md](SECURITY.md), [PHONE_AUTH.md](PHONE_AUTH.md), [QR_PAYMENTS.md](QR_PAYMENTS.md), and [README.md](../README.md).

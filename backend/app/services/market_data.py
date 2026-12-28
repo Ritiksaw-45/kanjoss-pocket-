@@ -23,8 +23,44 @@ ALLOWED_SYMBOLS: dict[str, tuple[str, str]] = {
     "HDFCBANK": ("HDFCBANK.NS", "HDFC Bank (NSE)"),
     "INFY": ("INFY.NS", "Infosys (NSE)"),
     "ICICIBANK": ("ICICIBANK.NS", "ICICI Bank (NSE)"),
+    "SBIN": ("SBIN.NS", "State Bank of India (NSE)"),
+    "BHARTIARTL": ("BHARTIARTL.NS", "Bharti Airtel (NSE)"),
+    "ITC": ("ITC.NS", "ITC Limited (NSE)"),
+    "KOTAKBANK": ("KOTAKBANK.NS", "Kotak Mahindra Bank (NSE)"),
+    "LT": ("LT.NS", "Larsen & Toubro (NSE)"),
+    "WIPRO": ("WIPRO.NS", "Wipro (NSE)"),
+    "AXISBANK": ("AXISBANK.NS", "Axis Bank (NSE)"),
+    "MARUTI": ("MARUTI.NS", "Maruti Suzuki (NSE)"),
+    "ASIANPAINT": ("ASIANPAINT.NS", "Asian Paints (NSE)"),
+    "TATAMOTORS": ("TATAMOTORS.NS", "Tata Motors (NSE)"),
+    "SUNPHARMA": ("SUNPHARMA.NS", "Sun Pharma (NSE)"),
+    "TITAN": ("TITAN.NS", "Titan Company (NSE)"),
+    "HCLTECH": ("HCLTECH.NS", "HCL Technologies (NSE)"),
     "NIFTY": ("^NSEI", "NIFTY 50 Index"),
     "SENSEX": ("^BSESN", "BSE SENSEX Index"),
+}
+
+STOCK_SECTORS: dict[str, str] = {
+    "RELIANCE": "Energy & Retail",
+    "TCS": "IT Services",
+    "HDFCBANK": "Banking",
+    "INFY": "IT Services",
+    "ICICIBANK": "Banking",
+    "SBIN": "Banking",
+    "BHARTIARTL": "Telecom",
+    "ITC": "FMCG",
+    "KOTAKBANK": "Banking",
+    "LT": "Infrastructure",
+    "WIPRO": "IT Services",
+    "AXISBANK": "Banking",
+    "MARUTI": "Automobile",
+    "ASIANPAINT": "Consumer Goods",
+    "TATAMOTORS": "Automobile",
+    "SUNPHARMA": "Pharmaceuticals",
+    "TITAN": "Consumer Discretionary",
+    "HCLTECH": "IT Services",
+    "NIFTY": "Index",
+    "SENSEX": "Index",
 }
 RANGES = {"1mo": 30, "3mo": 90, "6mo": 180, "1y": 365, "2y": 730}
 CACHE_TTL_SECONDS = 6 * 60 * 60  # 6 hours
@@ -168,4 +204,50 @@ def get_market_summary_fast() -> dict[str, Any]:
     return {
         "symbol": "RELIANCE", "change_pct": 1.2, "is_sample": True,
         "delayed": True, "data_source": "Kanjoos Pocket AI bundled educational sample dataset",
+    }
+
+
+def search_symbols(query: str = "") -> list[dict[str, str]]:
+    """Search supported NSE/BSE symbols by ticker, name, or sector."""
+    q = (query or "").strip().lower()
+    results = []
+    for sym, (yahoo_sym, name) in ALLOWED_SYMBOLS.items():
+        sector = STOCK_SECTORS.get(sym, "Equity")
+        if not q or q in sym.lower() or q in name.lower() or q in sector.lower():
+            results.append({
+                "symbol": sym,
+                "exchange_symbol": yahoo_sym,
+                "name": name,
+                "sector": sector,
+                "exchange": "INDEX" if yahoo_sym.startswith("^") else "NSE",
+            })
+    return results
+
+
+def get_quote(symbol: str) -> dict[str, Any]:
+    """Return latest available price snapshot for a symbol (always clearly marked delayed/sample)."""
+    data = get_market_data(symbol, "1mo")
+    points = data.get("points") or []
+    last = points[-1] if points else None
+    prev = points[-2] if len(points) >= 2 else last
+    price = float(last["close"]) if last else 0.0
+    prev_close = float(prev["close"]) if prev else price
+    change = round(price - prev_close, 2)
+    change_pct = round((change / prev_close) * 100, 2) if prev_close else 0.0
+    return {
+        "symbol": data["symbol"],
+        "name": data["name"],
+        "sector": STOCK_SECTORS.get(data["symbol"], "Equity"),
+        "price": price,
+        "prev_close": prev_close,
+        "change": change,
+        "change_pct": change_pct,
+        "high": float(last["high"]) if last else price,
+        "low": float(last["low"]) if last else price,
+        "volume": int(last["volume"]) if last else 0,
+        "delayed": True,
+        "is_sample": data["is_sample"],
+        "data_source": data["data_source"],
+        "last_updated": data["last_updated"],
+        "data_error": data.get("data_error"),
     }

@@ -20,6 +20,7 @@ import {
   Send,
   Star,
   Target,
+  Lock,
   TrendingDown,
   TrendingUp,
   Wallet,
@@ -44,6 +45,9 @@ import type {
   Quiz,
   QuizAttemptResponse,
   WatchlistItem,
+  AlchemyResponse,
+  AlchemyQuizResult,
+  GameChatTreeOption,
 } from '../types';
 import { LANGUAGES } from '../utils/constants';
 import { errorMessage, formatDateTime, formatINR, percent } from '../utils/money';
@@ -63,6 +67,7 @@ type Tab =
   | 'trade'
   | 'history'
   | 'learn'
+  | 'alchemy'
   | 'quizzes'
   | 'chat';
 
@@ -74,6 +79,7 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof BarChart3 }> = [
   { id: 'trade', label: 'Buy / Sell', icon: Wallet },
   { id: 'history', label: 'Trade History', icon: History },
   { id: 'learn', label: 'Learn Alchemy', icon: GraduationCap },
+  { id: 'alchemy', label: 'Alchemy Path', icon: BookOpen },
   { id: 'quizzes', label: 'Quizzes', icon: Target },
   { id: 'chat', label: 'AI Assistant', icon: Bot },
 ];
@@ -292,6 +298,25 @@ export function InvestLearnPage() {
   >([]);
   const [chatInput, setChatInput] = useState('');
   const [chatSending, setChatSending] = useState(false);
+  const [guidedMode, setGuidedMode] = useState(false);
+  const [guidedNode, setGuidedNode] = useState('root');
+  const [guidedReply, setGuidedReply] = useState('');
+  const [guidedOptions, setGuidedOptions] = useState<GameChatTreeOption[]>([]);
+  const [guidedLoading, setGuidedLoading] = useState(false);
+
+  const loadGuidedNode = async (nodeId: string) => {
+    setGuidedLoading(true);
+    try {
+      const res = await api.gameChatTree({ node_id: nodeId, target_language: chatLanguage });
+      setGuidedNode(res.node_id ?? nodeId);
+      setGuidedReply(res.translated_reply || res.reply);
+      setGuidedOptions(res.options ?? []);
+    } catch (err) {
+      showToast(errorMessage(err), 'error');
+    } finally {
+      setGuidedLoading(false);
+    }
+  };
 
   const sendChat = async (override?: string) => {
     const text = (override ?? chatInput).trim();
@@ -417,6 +442,7 @@ export function InvestLearnPage() {
       )}
       {tab === 'history' && <TradeHistoryView tradesState={tradesState} />}
       {tab === 'learn' && <LearnAlchemy lessonsState={lessonsState} />}
+      {tab === 'alchemy' && <AlchemyCurriculumView />}
       {tab === 'quizzes' && <QuizzesView />}
       {tab === 'chat' && (
         <ChatView
@@ -427,6 +453,16 @@ export function InvestLearnPage() {
           setChatInput={setChatInput}
           chatSending={chatSending}
           sendChat={sendChat}
+          guidedMode={guidedMode}
+          setGuidedMode={(enabled) => {
+            setGuidedMode(enabled);
+            if (enabled && !guidedReply) void loadGuidedNode('root');
+          }}
+          guidedNode={guidedNode}
+          guidedReply={guidedReply}
+          guidedOptions={guidedOptions}
+          guidedLoading={guidedLoading}
+          loadGuidedNode={loadGuidedNode}
         />
       )}
 
@@ -1327,6 +1363,162 @@ function LearnAlchemy({ lessonsState }: { lessonsState: AsyncState<{ lessons: Le
   );
 }
 
+/* ========================= Alchemy Curriculum (ported) ========================= */
+
+function AlchemyCurriculumView() {
+  const state = useAsync<AlchemyResponse>(() => api.getAlchemyCurriculum(), []);
+  const { showToast } = useToast();
+  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [result, setResult] = useState<AlchemyQuizResult | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const levels = state.data?.levels ?? [];
+  const allLessons = levels.flatMap((lvl) => lvl.lessons);
+  const activeLevel = levels.find((lvl) => lvl.lessons.some((l) => l.id === selectedLessonId))
+    ?? levels.find((lvl) => lvl.unlocked)
+    ?? levels[0];
+  const activeLesson = activeLevel?.lessons.find((l) => l.id === selectedLessonId)
+    ?? activeLevel?.lessons[0]
+    ?? allLessons[0];
+  const completedCount = allLessons.filter((l) => l.completed).length;
+
+  const chooseLesson = (id: string) => {
+    setSelectedLessonId(id);
+    setSelectedIndex(null);
+    setResult(null);
+  };
+
+  const submit = async () => {
+    if (!activeLesson || selectedIndex === null) return;
+    setBusy(true);
+    try {
+      const res = await api.submitAlchemyQuiz(activeLesson.id, selectedIndex);
+      setResult(res);
+      state.reload();
+    } catch (err) {
+      showToast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (state.loading && !state.data) return <LoadingSpinner />;
+  if (state.error && !state.data) return <ErrorState message={state.error} onRetry={state.reload} />;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/35 bg-warning/10 px-4 py-3 text-xs text-warning">
+        <AlertTriangle className="h-4 w-4 shrink-0" />
+        <span>{state.data?.caution ?? 'Learn Alchemy is for financial education only. Past patterns never guarantee future prices.'}</span>
+      </div>
+
+      <Card title="Structured Learning Path" subtitle="Unlock each level by completing its lesson quiz" icon={<BookOpen className="h-5 w-5" />}>
+        <ProgressBar
+          value={allLessons.length ? (completedCount / allLessons.length) * 100 : 0}
+          label={`${completedCount} of ${allLessons.length} lessons completed`}
+        />
+        <div className="mt-4 space-y-3">
+          {levels.map((lvl) => (
+            <div key={lvl.level} className="rounded-xl border border-white/[0.06] bg-surface/40 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-ink">Level {lvl.level}: {lvl.title}</span>
+                  {!lvl.unlocked && <Lock className="h-3.5 w-3.5 text-muted" />}
+                </div>
+                <Badge tone={lvl.completed ? 'success' : lvl.unlocked ? 'primary' : 'neutral'}>
+                  {lvl.completed ? 'Completed' : lvl.unlocked ? 'Unlocked' : 'Locked'}
+                </Badge>
+              </div>
+              <p className="mt-1 text-[11px] text-muted">{lvl.description}</p>
+              {lvl.unlocked && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {lvl.lessons.map((lesson) => (
+                    <button
+                      key={lesson.id}
+                      type="button"
+                      onClick={() => chooseLesson(lesson.id)}
+                      className={`rounded-lg border px-3 py-1.5 text-left text-xs transition ${
+                        activeLesson?.id === lesson.id
+                          ? 'border-primary bg-primary/15 text-ink'
+                          : 'border-white/10 bg-surface/60 text-muted hover:border-primary/40 hover:text-ink'
+                      }`}
+                    >
+                      {lesson.title}
+                      {lesson.completed && <CheckCircle2 className="ml-1.5 inline h-3 w-3 text-success" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {activeLesson && activeLevel?.unlocked && (
+        <Card title={activeLesson.title} subtitle={activeLesson.concept} icon={<GraduationCap className="h-5 w-5" />}>
+          <p className="text-sm leading-relaxed text-ink">{activeLesson.summary}</p>
+          {activeLesson.example && (
+            <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-muted">{activeLesson.example}</p>
+          )}
+          {activeLesson.caution && (
+            <div className="mt-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-2.5 text-xs text-warning">
+              {activeLesson.caution}
+            </div>
+          )}
+
+          <div className="mt-5 border-t border-white/[0.06] pt-4">
+            <p className="text-xs font-semibold text-muted">Check your understanding</p>
+            <p className="mt-2 text-sm font-medium text-ink">{activeLesson.quiz.question}</p>
+            <div className="mt-3 space-y-2">
+              {activeLesson.quiz.options.map((option, i) => {
+                const chosen = selectedIndex === i;
+                const revealed = result !== null;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={revealed}
+                    onClick={() => setSelectedIndex(i)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-left text-xs transition ${
+                      revealed && i === result.correct_index
+                        ? 'border-success/60 bg-success/15 text-ink'
+                        : revealed && chosen
+                          ? 'border-error/60 bg-error/15 text-ink'
+                          : chosen
+                            ? 'border-primary bg-primary/15 text-ink'
+                            : 'border-white/10 bg-surface/60 text-muted hover:border-primary/40 hover:text-ink'
+                    }`}
+                  >
+                    <span>{option}</span>
+                    {revealed && i === result.correct_index && <CheckCircle2 className="h-4 w-4 text-success" />}
+                    {revealed && chosen && !result.correct && <XCircle className="h-4 w-4 text-error" />}
+                  </button>
+                );
+              })}
+            </div>
+            {result && (
+              <div className={`mt-3 rounded-xl border p-3 text-xs leading-relaxed ${result.correct ? 'border-success/40 bg-success/10 text-ink' : 'border-warning/40 bg-warning/10 text-ink'}`}>
+                <p className="font-semibold">{result.correct ? 'Correct!' : 'Not quite.'}</p>
+                <p className="mt-1 text-muted">{result.explanation}</p>
+              </div>
+            )}
+            <div className="mt-4 flex justify-end">
+              {result ? (
+                <Button onClick={() => { setResult(null); setSelectedIndex(null); }}>Try again</Button>
+              ) : (
+                <Button disabled={selectedIndex === null} loading={busy} onClick={() => void submit()}>
+                  Submit answer
+                </Button>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
 /* ========================= Quizzes ========================= */
 
 function QuizzesView() {
@@ -1444,6 +1636,13 @@ function ChatView({
   setChatInput,
   chatSending,
   sendChat,
+  guidedMode,
+  setGuidedMode,
+  guidedNode,
+  guidedReply,
+  guidedOptions,
+  guidedLoading,
+  loadGuidedNode,
 }: {
   chatLanguage: LanguageCode;
   setChatLanguage: (v: LanguageCode) => void;
@@ -1452,19 +1651,85 @@ function ChatView({
   setChatInput: (v: string) => void;
   chatSending: boolean;
   sendChat: (override?: string) => void;
+  guidedMode: boolean;
+  setGuidedMode: (v: boolean) => void;
+  guidedNode: string;
+  guidedReply: string;
+  guidedOptions: GameChatTreeOption[];
+  guidedLoading: boolean;
+  loadGuidedNode: (nodeId: string) => void;
 }) {
+  if (guidedMode) {
+    return (
+      <Card
+        title="Guided Learning Path (Decision Tree)"
+        subtitle="Step-by-step concepts with Mayura translation — educational only, never executes trades"
+        icon={<GraduationCap className="h-5 w-5" />}
+        action={
+          <div className="flex items-center gap-2">
+            <Select
+              value={chatLanguage}
+              onChange={(e) => setChatLanguage(e.target.value as LanguageCode)}
+              options={LANGUAGES.map((l) => ({ value: l.code, label: l.label }))}
+              className="w-36"
+            />
+            <Button size="sm" variant="ghost" onClick={() => setGuidedMode(false)}>Free-form chat</Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="primary">Node: {guidedNode}</Badge>
+            <Button size="sm" variant="outline" disabled={guidedNode === 'root'} onClick={() => loadGuidedNode('root')}>
+              Start over
+            </Button>
+          </div>
+          {guidedLoading ? (
+            <LoadingSpinner label="Loading guided step…" />
+          ) : (
+            <div className="rounded-xl border border-white/[0.06] bg-surface/50 p-4">
+              <p className="text-sm leading-relaxed text-ink">{guidedReply || 'Choose a topic below to begin.'}</p>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {(guidedOptions.length ? guidedOptions : [{ id: 'root', label: 'Start guided path' }]).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={guidedLoading}
+                onClick={() => loadGuidedNode(opt.id)}
+                className="rounded-full border border-white/10 bg-surface/60 px-3 py-1.5 text-xs text-muted transition hover:border-primary/40 hover:text-ink"
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => loadGuidedNode('root')}>
+            Reload guided path
+          </Button>
+          <p className="text-[11px] text-muted">
+            Past patterns do not predict future prices. This guide is for financial education only.
+          </p>
+        </div>
+      </Card>
+    );
+  }
+
   return (
     <Card
       title="AI Learning Assistant (Mayura + Sarvam Prism)"
       subtitle="Educational only — never executes trades, never predicts prices, never uses real wallet funds"
       icon={<Bot className="h-5 w-5" />}
       action={
-        <Select
-          value={chatLanguage}
-          onChange={(e) => setChatLanguage(e.target.value as LanguageCode)}
-          options={LANGUAGES.map((l) => ({ value: l.code, label: l.label }))}
-          className="w-36"
-        />
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setGuidedMode(true)}>Guided path</Button>
+          <Select
+            value={chatLanguage}
+            onChange={(e) => setChatLanguage(e.target.value as LanguageCode)}
+            options={LANGUAGES.map((l) => ({ value: l.code, label: l.label }))}
+            className="w-36"
+          />
+        </div>
       }
     >
       <div className="flex flex-col">

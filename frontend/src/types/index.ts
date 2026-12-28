@@ -21,18 +21,169 @@ export type Difficulty = 'beginner' | 'intermediate' | 'advanced';
 export type ScenarioDecision = 'pay' | 'skip' | 'reduce';
 export type PrismKind = 'expense_category' | 'budget_status' | 'game_outcome' | 'intent';
 
+export type PrimaryMethod = 'phone_otp' | 'password';
+export type SessionScope = 'full' | 'recovery_restricted';
+export type StepUpFactor = 'phone_otp' | 'totp' | 'verified_email';
+export type PhoneOtpPurpose = 'login' | 'register';
+
 export interface User {
   id: number | string;
+  /** Immutable account UUID. */
+  public_id?: string;
   name: string;
-  email: string;
+  /** Legacy field only; auth/security APIs never return full email addresses. */
+  email?: string;
+  phone_masked?: string | null;
+  phone_verified?: boolean;
+  email_masked?: string | null;
+  email_verified?: boolean;
   is_demo: boolean;
   created_at: string;
+  primary_method?: PrimaryMethod;
 }
 
 export interface AuthResponse {
   access_token: string;
-  token_type: string;
+  token_type?: string;
+  csrf_token?: string;
+  session_scope?: SessionScope;
   user: User;
+}
+
+export interface RefreshResponse {
+  access_token: string;
+  csrf_token?: string;
+  user: User;
+  session_scope?: SessionScope;
+}
+
+export interface PhoneOtpChallenge {
+  challenge_ref: string;
+  expires_in: number;
+  resend_after: number;
+  delivery: 'sent' | 'mock';
+  mock_provider?: boolean;
+  dev_otp?: string;
+}
+
+export interface RecoveryStartResponse {
+  status: 'accepted';
+  challenge_ref?: string;
+  masked_email?: string;
+  expires_in?: number;
+  resend_after?: number;
+  delivery?: 'sent' | 'mock';
+  mock_provider?: boolean;
+  dev_otp?: string;
+}
+
+export interface StepUpStartResponse {
+  factor: StepUpFactor;
+  challenge_ref?: string;
+  requires_code?: boolean;
+  expires_in?: number;
+  resend_after?: number;
+  delivery?: 'sent' | 'mock';
+  mock_provider?: boolean;
+  dev_otp?: string;
+}
+
+export interface StepUpVerifyResponse {
+  ok: boolean;
+  session_scope: 'full';
+  user: User;
+}
+
+export interface PhoneChangeRequestResponse {
+  challenge_ref: string;
+  new_phone_masked: string;
+  waiting_until?: string | null;
+  expires_in: number;
+  resend_after: number;
+  delivery?: 'sent' | 'mock';
+  mock_provider?: boolean;
+  dev_otp?: string;
+}
+
+export interface PhoneChangeConfirmResponse {
+  ok: boolean;
+  phone: { masked: string; verified: true };
+  account_uuid: string;
+  revoked_sessions: number;
+  access_token: string;
+  csrf_token?: string;
+  session_scope?: SessionScope;
+  user: User;
+}
+
+export interface EmailRequestResponse {
+  challenge_ref: string;
+  masked_email: string;
+  expires_in: number;
+  resend_after: number;
+  delivery?: 'sent' | 'mock';
+  mock_provider?: boolean;
+  dev_otp?: string;
+}
+
+export interface EmailVerifyResponse {
+  ok: boolean;
+  email: { masked: string; verified: true };
+}
+
+export interface AuthEvent {
+  id: number | string;
+  event_type: string;
+  outcome: string;
+  created_at: string;
+  details?: Record<string, unknown> | string | null;
+}
+
+export interface ContactChange {
+  id: number | string;
+  kind: string;
+  status: string;
+  created_at: string;
+}
+
+export interface AuthSession {
+  jti: string;
+  created_at: string;
+  last_seen_at?: string | null;
+  expires_at: string;
+  device_label?: string;
+  current: boolean;
+  session_scope?: SessionScope;
+}
+
+export interface AuthAlert {
+  id: number | string;
+  alert_type: string;
+  severity: string;
+  message: string;
+  created_at: string;
+}
+
+export interface SecurityOverview {
+  account_uuid: string;
+  phone: { masked: string; verified: boolean; country_code?: string; id?: number | string } | null;
+  email: { masked: string; verified: boolean; id?: number | string; email_id?: number | string } | null;
+  primary_method: PrimaryMethod | string;
+  recovery_methods: string[];
+  step_up_required: boolean;
+  recent_events: AuthEvent[];
+  recent_contact_changes: ContactChange[];
+  sessions: AuthSession[];
+  alerts: AuthAlert[];
+}
+
+export interface SessionsResponse {
+  items: AuthSession[];
+}
+
+export interface LogoutAllResponse {
+  ok: boolean;
+  revoked_sessions: number;
 }
 
 export interface OkResponse {
@@ -901,4 +1052,108 @@ export interface GameTranslateResponse {
 
 export interface GameResetRequest {
   confirm: boolean;
+}
+
+/* ---- Ported Invest & Learn curriculum, market search, virtual trades & guided chat ---- */
+
+export interface AlchemyQuiz {
+  question: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+}
+
+export interface AlchemyLesson {
+  id: string;
+  title: string;
+  summary: string;
+  concept: string;
+  example?: string;
+  caution?: string;
+  quiz: AlchemyQuiz;
+  completed?: boolean;
+  score?: number | null;
+}
+
+export interface AlchemyLevel {
+  level: number;
+  title: string;
+  description: string;
+  unlocked: boolean;
+  completed: boolean;
+  lessons: AlchemyLesson[];
+}
+
+export interface AlchemyResponse {
+  levels: AlchemyLevel[];
+  caution: string;
+}
+
+export interface AlchemyQuizResult {
+  correct: boolean;
+  correct_index: number;
+  explanation: string;
+  lesson_id: string;
+}
+
+export interface MarketSearchItem {
+  symbol: string;
+  name: string;
+  exchange: string;
+  currency: string;
+  sector: string;
+  exchange_symbol: string;
+}
+
+export interface MarketQuoteItem {
+  symbol: string;
+  name: string;
+  exchange: string;
+  currency: string;
+  price: number;
+  prev_close: number;
+  change: number;
+  change_pct: number;
+  delayed: boolean;
+  is_sample: boolean;
+  as_of: string;
+  data_source: string;
+  data_error: string | null;
+}
+
+export interface VirtualTrade {
+  id: number;
+  symbol: string;
+  action: GameAction;
+  quantity: number;
+  price: Money;
+  total_amount: Money;
+  realized_pnl: Money | null;
+  price_source: string;
+  is_delayed: boolean;
+  created_at: string;
+}
+
+export interface GameChatTreeRequest {
+  message?: string;
+  node_id?: string | null;
+  target_language?: string;
+}
+
+export interface GameChatTreeOption {
+  id: string;
+  label: string;
+}
+
+export interface GameChatTreeResponse {
+  mode: 'decision_tree' | 'free_form';
+  node_id: string | null;
+  term: string | null;
+  reply: string;
+  translated_reply: string | null;
+  target_language: string;
+  translation_error: string | null;
+  options: GameChatTreeOption[];
+  recommended_lesson: { id: string; title: string } | null;
+  safety_note: string;
 }

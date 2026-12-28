@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -12,14 +12,15 @@ from app.core.mfa import (
 )
 from app.core.rate_limit import auth_rate_limit, rate_limit
 from app.core.security import (
-    get_current_user, hash_password, issue_session, revoke_all_sessions,
+    clear_auth_cookies, get_current_user, hash_password, revoke_all_sessions,
     revoke_session, verify_password,
 )
 from app.database import get_db
 from app.database.base import q2
 from app.models.entities import (
-    MFAEnrollment, RecoveryCode, User, UserPreference, UserSession, utcnow,
+    MFAEnrollment, RecoveryCode, User, UserEmailAddress, UserPhoneNumber, UserPreference, utcnow,
 )
+from app.services.phone_auth.challenges import mask_email, mask_phone
 from app.schemas.models import (
     ChangePasswordRequest, LoginRequest, MFACodeRequest, MFADisableRequest,
     MFASetupResponse, MFAStatusResponse, RegisterRequest, TokenResponse, UserOut,
@@ -34,8 +35,39 @@ LOCKOUT_MINUTES = 15
 _DUMMY_HASH = hash_password("UnusedDummyPassword@2026")
 
 
-def _token_for(db: Session, user: User, request: Request) -> TokenResponse:
-    return TokenResponse(access_token=issue_session(db, user, request), user=UserOut.model_validate(user))
+def _user_out(db: Session, user: User) -> UserOut:
+    phone = db.scalar(
+        select(UserPhoneNumber).where(
+            UserPhoneNumber.user_id == user.id,
+            UserPhoneNumber.is_active.is_(True), UserPhoneNumber.is_verified.is_(True),
+        )
+    )
+    email_row = db.scalar(
+        select(UserEmailAddress).where(
+            UserEmailAddress.user_id == user.id,
+            UserEmailAddress.is_active.is_(True), UserEmailAddress.is_verified.is_(True),
+        )
+    )
+    return UserOut(
+        id=user.id, public_id=user.public_id, name=user.name, email=user.email,
+        phone_masked=mask_phone(phone.phone_e164) if phone else None,
+        phone_verified=phone is not None,
+        email_masked=mask_email(email_row.email) if email_row else None,
+        email_verified=email_row is not None,
+        primary_method="phone_otp" if phone else "password",
+        is_demo=user.is_demo, created_at=user.created_at,
+    )
+
+
+def _token_for(db: Session, user: User, request: Request, response: Response | None = None) -> TokenResponse:
+    from app.core.security import issue_session
+
+    issued = issue_session(db, user, request, with_cookies=True, response=response)
+    return TokenResponse(
+        access_token=issued.access_token, refresh_token=issued.refresh_token,
+        csrf_token=issued.csrf_token, session_scope=issued.scope,
+        user=_user_out(db, user),
+    )
 
 
 def _active_mfa(db: Session, user_id: int) -> MFAEnrollment | None:
@@ -57,21 +89,25 @@ def _record_failed_login(db: Session, user: User) -> None:
 
 
 @router.post("/auth/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(auth_rate_limit())])
-def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)):
+def register(payload: RegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     if db.scalar(select(User).where(User.email == payload.email)):
         raise HTTPException(status_code=409, detail="An account with this email already exists")
     user = User(name=payload.name.strip(), email=payload.email, password_hash=hash_password(payload.password))
     db.add(user)
     db.flush()
     db.add(UserPreference(user_id=user.id, language="en-IN"))
+    db.add(UserEmailAddress(
+        user_id=user.id, email=payload.email, is_verified=False,
+        is_active=True, verification_source="legacy_unverified",
+    ))
     db.commit()
     db.refresh(user)
     log_action(db, user.id, "register", "users", user.id)
-    return _token_for(db, user, request)
+    return _token_for(db, user, request, response)
 
 
 @router.post("/auth/login", response_model=TokenResponse, dependencies=[Depends(auth_rate_limit())])
-def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == payload.email))
     now = utcnow()
     if user is not None and user.is_demo and get_settings().is_production:
@@ -122,16 +158,16 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     user.locked_until = None
     db.commit()
     log_action(db, user.id, "login", "users", user.id)
-    return _token_for(db, user, request)
+    return _token_for(db, user, request, response)
 
 
 @router.post("/auth/demo", response_model=TokenResponse, dependencies=[Depends(auth_rate_limit())])
-def demo_login(request: Request, db: Session = Depends(get_db)):
+def demo_login(request: Request, response: Response, db: Session = Depends(get_db)):
     """Sign in to the clearly labelled fictional sample student account (development only)."""
     if get_settings().is_production:
         raise HTTPException(status_code=403, detail="Demo accounts are disabled in production")
     user = ensure_demo_user(db)
-    return _token_for(db, user, request)
+    return _token_for(db, user, request, response)
 
 
 @router.post("/auth/demo-accounts", dependencies=[Depends(auth_rate_limit())])
@@ -139,6 +175,7 @@ def demo_accounts(request: Request, db: Session = Depends(get_db)):
     """Return tokens for both clearly labelled fictional QR demo accounts (simulated only)."""
     if get_settings().is_production:
         raise HTTPException(status_code=403, detail="Demo account tokens are disabled in production")
+    from app.core.security import issue_session
     accounts = ensure_demo_qr_accounts(db)
     return {
         "accounts": [
@@ -169,13 +206,17 @@ def demo_reset(current_user: User = Depends(get_current_user), db: Session = Dep
 
 
 @router.get("/auth/me", response_model=UserOut)
-def me(current_user: User = Depends(get_current_user)):
-    return UserOut.model_validate(current_user)
+def me(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return _user_out(db, current_user)
 
 
 @router.post("/auth/logout")
-def logout(request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def logout(
+    request: Request, response: Response,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
     revoke_session(db, getattr(request.state, "session_jti", ""), current_user.id)
+    clear_auth_cookies(response)
     log_action(db, current_user.id, "logout", "users", current_user.id)
     return {"ok": True, "message": "Signed out. The server-side session has been revoked."}
 
@@ -184,6 +225,7 @@ def logout(request: Request, current_user: User = Depends(get_current_user), db:
 def change_password(
     payload: ChangePasswordRequest,
     request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -202,7 +244,7 @@ def change_password(
     revoked = revoke_all_sessions(db, current_user.id)
     db.refresh(current_user)
     log_action(db, current_user.id, "password_changed", "users", current_user.id, {"revoked_sessions": revoked})
-    return {"ok": True, "revoked_sessions": revoked, **_token_for(db, current_user, request).model_dump()}
+    return {"ok": True, "revoked_sessions": revoked, **_token_for(db, current_user, request, response).model_dump()}
 
 
 @router.get("/auth/mfa/status", response_model=MFAStatusResponse)
@@ -234,7 +276,7 @@ def mfa_setup(current_user: User = Depends(get_current_user), db: Session = Depe
     log_action(db, current_user.id, "mfa_setup_started", "users", current_user.id)
     return MFASetupResponse(
         secret=secret,
-        otpauth_uri=otpauth_uri(secret, current_user.email),
+        otpauth_uri=otpauth_uri(secret, current_user.email or current_user.public_id),
         recovery_codes=codes,
     )
 

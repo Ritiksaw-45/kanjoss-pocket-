@@ -8,7 +8,7 @@ from pathlib import Path
 
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder as _base_jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -28,9 +28,10 @@ fastapi_routing.jsonable_encoder = _decimal_safe_jsonable_encoder
 
 from app.api import (
     ai, auth, budgets, dashboard, game_trading, learning, ml, payments, pocket_strength,
-    qr_payments, reports, savings, settings as settings_api, wallet,
+    phone_auth, qr_payments, reports, savings, settings as settings_api, wallet,
 )
 from app.core.config import get_settings
+from app.core.security import enforce_csrf_and_scope
 from app.database import init_db
 from app.services.content import CATEGORY_ICONS, EXPENSE_CATEGORIES, INCOME_CATEGORIES, seed_quizzes
 from app.services.demo import ensure_demo_user
@@ -48,6 +49,24 @@ def seed_reference_data() -> None:
         for name in INCOME_CATEGORIES:
             if db.query(Category).filter(Category.user_id.is_(None), Category.name == name, Category.kind == "income").first() is None:
                 db.add(Category(user_id=None, name=name, kind="income", icon=CATEGORY_ICONS.get(name, "coins"), is_system=True))
+        db.commit()
+        # Backfill immutable UUIDs and unverified legacy email records (never trusted for recovery).
+        import uuid
+        from sqlalchemy import select
+        from app.models.entities import User, UserEmailAddress
+
+        for user in db.scalars(select(User)).all():
+            if not user.public_id:
+                user.public_id = str(uuid.uuid4())
+            if user.email and db.scalar(
+                select(UserEmailAddress.id).where(
+                    UserEmailAddress.user_id == user.id, UserEmailAddress.email == user.email.lower()
+                )
+            ) is None:
+                db.add(UserEmailAddress(
+                    user_id=user.id, email=user.email.lower(), is_verified=False,
+                    is_active=True, verification_source="legacy_unverified",
+                ))
         db.commit()
         seed_quizzes(db)
         ensure_demo_user(db)
@@ -68,13 +87,14 @@ app = FastAPI(
     description="AI-powered personal money manager and financial literacy platform (tracking wallet, not a bank).",
     version="1.0.0",
     lifespan=lifespan,
+    dependencies=[Depends(enforce_csrf_and_scope)],
 )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=app_settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
 )
 if app_settings.allowed_host_list != ["*"]:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=app_settings.allowed_host_list)
@@ -105,7 +125,7 @@ async def security_headers(request: Request, call_next):
     return response
 
 for router in (
-    auth.router, dashboard.router, wallet.router, budgets.router, payments.router,
+    auth.router, phone_auth.router, dashboard.router, wallet.router, budgets.router, payments.router,
     qr_payments.router, pocket_strength.router, savings.router, learning.router,
     game_trading.router, ai.router, ml.router, reports.router, settings_api.router,
 ):

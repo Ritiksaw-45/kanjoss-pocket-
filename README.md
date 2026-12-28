@@ -19,6 +19,8 @@ cp .env.example .env
 
 `SARVAM_API_KEY` is optional to boot the app. Set it in the project-root `.env` (gitignored, server-side only) and restart `uvicorn` so `get_settings()` loads it; `GET /health` then reports `sarvam_configured: true`. Without it, Mayura/Prism/chat return an explicit, labelled deterministic fallback with the API error code; with it, real Sarvam endpoints are called (see [docs/SARVAM_INTEGRATION.md](docs/SARVAM_INTEGRATION.md)). Never put the key in `frontend/.env` or any client bundle.
 
+**Phone-first login:** new users register and sign in with a mobile number + OTP (default tab on the login screen; dev mock OTP is shown in the response only in development). `users.public_id` is an immutable UUID; changing your phone number keeps the same account and wallet. In production, configure `SMS_PROVIDER=http` + `SMS_PROVIDER_URL` and `EMAIL_PROVIDER=smtp` + `SMTP_HOST`; mock providers fail closed. Legacy email/password login remains available as a secondary option. See [docs/PHONE_AUTH.md](docs/PHONE_AUTH.md).
+
 ### 2. Backend
 
 ```bash
@@ -96,7 +98,7 @@ nginx serves the built React app and proxies `/api` to the FastAPI container. Se
 | Mayura & Prism | Real multilingual assistant and game tutor (`mayura:v1`, `sarvam-prism`, `sarvam-105b`), 11 Mayura languages, direct translation, Prism classification with calibrated probabilities and confirmation threshold, plus an educational-only advice guardrail in the game chat. Server-side key only. |
 | ML Analytics | Per-user persisted `spending-model-v2` (21st table `ml_model_artifacts`, JSON-only): engineered features, silhouette-selected K-means clusters, OLS best-fit trend with R²/adjusted R², cross-validated description-based category suggestion that supplements Prism on outage, staleness detection, retrain/delete controls. Explicit sample-size requirements and limitations; never a forecast or verified category assignment. |
 | Notifications & Reports | In-app alerts (budget ≥85%, payments due within 7 days), optional SMTP email, monthly report, CSV/JSON export. |
-| Security | bcrypt password hashes, revocable server-side JWT sessions, optional TOTP MFA + recovery codes, login lockout, password-strength policy, per-user isolation on every query plus PostgreSQL RLS, AI prompt-injection/output guardrails, security headers, rate limiting, CORS/Host allowlists, env-only secrets. See [docs/SECURITY.md](docs/SECURITY.md). |
+| Phone-first Auth & Security | Default phone-number OTP registration/login with immutable UUID `public_id`, purpose-bound single-use OTPs, anti-OTP-bombing limits, HttpOnly/SameSite/Secure cookie sessions with rotating refresh tokens + CSRF, non-enumerating verified-email recovery → restricted session until step-up, step-up-gated phone change with recycled-number/SIM-swap checks and session revocation, masked PII and auditable auth events/alerts. Legacy bcrypt email/password + optional TOTP MFA remain secondary; per-user isolation on every query plus PostgreSQL RLS, AI prompt-injection/output guardrails, security headers, rate limiting, CORS/Host allowlists, env-only secrets. See [docs/PHONE_AUTH.md](docs/PHONE_AUTH.md) and [docs/SECURITY.md](docs/SECURITY.md). |
 
 ## Documentation
 
@@ -107,28 +109,30 @@ nginx serves the built React app and proxies `/api` to the FastAPI container. Se
 - [docs/SCORING.md](docs/SCORING.md) — Pocket Strength weights and formulas
 - [docs/SARVAM_INTEGRATION.md](docs/SARVAM_INTEGRATION.md) — verified Sarvam endpoints, models, and fallback behaviour
 - [docs/SECURITY.md](docs/SECURITY.md) — implemented security controls, automated evidence, production configuration and limitations
+- [docs/PHONE_AUTH.md](docs/PHONE_AUTH.md) — phone-first auth implementation, verification evidence, and honest implemented/partial/not-implemented status
+- [docs/PHONE_AUTH_CONTRACT.md](docs/PHONE_AUTH_CONTRACT.md) — frozen phone-first cookie/CSRF/endpoint contract
 - [docs/PHONE_SETUP.md](docs/PHONE_SETUP.md) — Android phone-only setup via Termux (no PC needed afterwards)
 - [AGENTS.md](AGENTS.md) — Sarvam AI agent development rules
 
 ## Verification performed
 
-Executed on 2026-12-27 in the project directory (full security-hardening pass; detailed evidence in [docs/SECURITY.md](docs/SECURITY.md)):
+Executed on 2026-12-28 in the project directory (phone-first auth + Invest & Learn port + prior hardening; detailed evidence in [docs/SECURITY.md](docs/SECURITY.md) and [docs/PHONE_AUTH.md](docs/PHONE_AUTH.md)):
 
 | Check | Command | Result |
 |---|---|---|
-| Database migration | `python -m alembic upgrade head` | 38 app tables (28 PRD + persisted ML artifact + 6 `game_*` tables + `user_sessions`, `mfa_enrollments`, `recovery_codes`) + `alembic_version` across eight revisions; SQLite RLS migration is a no-op, PostgreSQL RLS policies are enabled on user-scoped tables |
-| Backend test suite | `python -m pytest -q` | **51 passed** (prior 38 + 13 security-hardening tests: production secret validation, headers & generic 500, password strength, login lockout, session revocation, TOTP MFA & single-use recovery, production demo guards, cross-user isolation, prompt-injection & output guardrails, double-accept & idempotency conflict) |
+| Database migration | `python -m alembic upgrade head` | 50 app tables + `alembic_version` across ten revisions ending at `d0e1f2a3b4c5`; includes immutable UUIDs, verified contacts, challenges, recovery/audit and ported virtual portfolio tables, with PostgreSQL RLS policies on user-scoped tables |
+| Backend test suite | `python -m pytest -q` | **74 passed** (phone-first auth, Invest & Learn port, AI gateway/security hardening, QR payments, wallet/game/ML regression) |
 | Frontend typecheck + build | `npm run build` | passed, 0 TypeScript errors (route-level lazy loading; camera scanner `html5-qrcode` in an async chunk) |
-| Frontend test suite | `npm test -- --run` | **10 test files, 28 tests passed** (money/utils, API client, auth, dashboard, transactions + structured Prism error, ML model card, responsive drawer, My QR, Scan & Pay explicit confirmation, payment history/receipt) |
+| Frontend test suite | `npm test -- --run` | **12 test files, 44 tests passed** (money/utils, API client, auth, phone security section, Invest & Learn Alchemy curriculum + guided assistant, dashboard, transactions, ML model card, responsive drawer, My QR, Scan & Pay, payment history/receipt) |
 | QR payment walkthrough | `python scripts/demo_walkthrough.py` against live `uvicorn` | **29 HTTP assertions passed, 0 failed** (₹500 A→B: `5000.00→4500.00`, `2000.00→2500.00`, duplicate confirm 409, linked wallet/dashboard recalculation, webhook 503, demo reset) |
 | Full end-to-end route flow | Live `uvicorn` + Node `fetch` exercising all 99 `/api` operations (75 legacy + 19 game + 5 new auth-security routes) on a fresh real user and fictional demo accounts | **176 assertions passed, 0 failed** (including `mark-paid` 409 double-deduction guard, ML train/stale/delete/auto-retrain, Prism classification, CSV/JSON export, QR request/accept, idempotency-key payload-conflict 409, atomic confirm, receipt/history, provider guard) |
-| Live game & Sarvam verification | Live `uvicorn` with `SARVAM_API_KEY` loaded from `.env` | **22/22 checks passed**: 7 real delayed quotes with `as_of`, 22-point TCS chart, English `sarvam-105b` chat + `sarvam-prism` intent (`concept_explanation`, 0.9617), Hindi `mayura:v1` both directions, Prism advice guardrail blocked, simulated buy/sell with `realized_pnl`, 6 concurrent account/plan-check requests all 200 |
+| Live game & Sarvam verification | Live `uvicorn` with `SARVAM_API_KEY` loaded from `.env` | **22/22 checks passed**: 20-symbol delayed quote universe with `as_of` (graceful labelled sample fallback), 20-point TCS chart, English `sarvam-105b` chat + `sarvam-prism` intent (`concept_explanation`), Hindi `mayura:v1` both directions, Prism advice guardrail blocked, simulated buy/sell with `realized_pnl`, 6 concurrent account/plan-check requests all 200 |
 | 13 acceptance scenarios | Live `uvicorn` + `verify_13_scenarios.py` | **13/13 passed**: server-side key only, NSE/BSE search, delayed quotes/chart, one-time virtual init & persistence, plan-version detection, Keep Existing Game ack, two-step Reset Game, idempotent buy & cash guard, partial sell & weighted avg cost, trade audit & isolation, watchlist, P&L/lessons/warnings, game-only Mayura+Prism tutor with guardrail & no trades |
 
 **Limitations:**
 - Docker is not installed on the development machine, so `docker compose up --build` was not executed; the Dockerfiles and Compose configuration are provided but unverified locally.
 - Live UPI/provider settlement is disabled (`LIVE_PAYMENT_PROVIDER_ENABLED` false) and the signed webhook guard is tested in the disabled state only; all QR transfers are explicitly `SIMULATED`.
-- PostgreSQL RLS policies are enabled by migration but were not executed against a live PostgreSQL instance locally; production must connect with a non-table-owner role for RLS to apply. Rate limits are per-process in-memory, and the access token remains in `localStorage` (cleared on expiry and cross-tab logout). See [docs/SECURITY.md](docs/SECURITY.md).
+- PostgreSQL RLS policies are enabled by migration but were not executed against a live PostgreSQL instance locally; production must connect with a non-table-owner role for RLS to apply. Rate limits, OTP attempt buckets, and the daily provider cap are per-process in-memory; production needs a shared store for global limits and real configured SMS/email providers. See [docs/SECURITY.md](docs/SECURITY.md) and [docs/PHONE_AUTH.md](docs/PHONE_AUTH.md).
 - Market quotes use delayed/historical closes (latest available trading day) and are explicitly labelled with `as_of`, `delayed: true`, `is_sample`, and `data_error`; there are no real-time tick prices or broker execution.
 
 ## Safety & disclaimers

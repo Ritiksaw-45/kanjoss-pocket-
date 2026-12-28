@@ -33,7 +33,17 @@ def test_production_rejects_weak_auth_secret(monkeypatch):
             live_payment_provider_enabled=True,
             live_payment_provider_secret="short",
         )
-    ok = Settings(environment="production", auth_secret="a-unique-random-production-secret-32chars")
+    with pytest.raises(ValidationError):
+        Settings(environment="production", auth_secret="a-unique-random-production-secret-32chars")
+    ok = Settings(
+        environment="production",
+        auth_secret="a-unique-random-production-secret-32chars",
+        sms_provider="http",
+        sms_provider_url="https://sms.example.test/otp",
+        email_provider="smtp",
+        smtp_host="smtp.example.test",
+        cookie_secure=True,
+    )
     assert ok.is_production is True
 
 

@@ -1,5 +1,19 @@
 import type {
   AuthResponse,
+  EmailRequestResponse,
+  EmailVerifyResponse,
+  LogoutAllResponse,
+  PhoneChangeConfirmResponse,
+  PhoneChangeRequestResponse,
+  PhoneOtpChallenge,
+  PhoneOtpPurpose,
+  RecoveryStartResponse,
+  RefreshResponse,
+  SecurityOverview,
+  SessionsResponse,
+  StepUpFactor,
+  StepUpStartResponse,
+  StepUpVerifyResponse,
   BudgetsResponse,
   BudgetInput,
   Budget,
@@ -72,15 +86,28 @@ import type {
   GameChatResponse,
   GameTranslateRequest,
   GameTranslateResponse,
+  AlchemyResponse,
+  AlchemyQuizResult,
+  MarketSearchItem,
+  MarketQuoteItem,
+  VirtualTrade,
+  GameChatTreeRequest,
+  GameChatTreeResponse,
 } from '../types';
+import { AUTH_EVENT_KEY } from '../utils/constants';
+
+export { AUTH_EVENT_KEY };
 
 // Empty string means same-origin (/api/...), which works with the Vite dev proxy,
 // FastAPI standalone serving, and the nginx reverse proxy in Docker.
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
+/** Legacy storage key; never written in cookie-session mode. */
 export const TOKEN_KEY = 'kanjoos_access_token';
+export const CSRF_COOKIE_NAME = 'kanjoos_csrf';
 
 export class ApiError extends Error {
   status: number;
+  /** Inner `detail` payload (e.g. `{ code: 'step_up_required', message }`) when structured. */
   detail: unknown;
 
   constructor(status: number, message: string, detail?: unknown) {
@@ -89,46 +116,98 @@ export class ApiError extends Error {
     this.status = status;
     this.detail = detail;
   }
+
+  get code(): string | undefined {
+    if (this.detail && typeof this.detail === 'object' && 'code' in this.detail) {
+      const code = (this.detail as { code?: unknown }).code;
+      return typeof code === 'string' ? code : undefined;
+    }
+    return undefined;
+  }
 }
 
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
+let currentSessionScope: 'full' | 'recovery_restricted' | null = null;
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
 }
 
-function isExpiredJwt(token: string): boolean {
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return false; // opaque test/dev token
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const payload = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))) as { exp?: number };
-    return typeof payload.exp === 'number' && payload.exp <= Math.floor(Date.now() / 1000);
-  } catch {
-    return true; // malformed token should never be sent
-  }
+export function getSessionScope(): 'full' | 'recovery_restricted' | null {
+  return currentSessionScope;
 }
 
-export function getToken(): string | null {
-  try {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (token && isExpiredJwt(token)) {
-      localStorage.removeItem(TOKEN_KEY);
-      return null;
+export function setSessionScope(scope: 'full' | 'recovery_restricted' | null): void {
+  currentSessionScope = scope;
+}
+
+function readCookie(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const parts = document.cookie ? document.cookie.split(';') : [];
+  for (const part of parts) {
+    const entry = part.trim();
+    if (entry.startsWith(`${name}=`)) {
+      try {
+        return decodeURIComponent(entry.slice(name.length + 1)) || null;
+      } catch {
+        return entry.slice(name.length + 1) || null;
+      }
     }
-    return token;
-  } catch {
-    return null;
   }
+  return null;
 }
 
-export function setToken(token: string | null): void {
+/** Double-submit CSRF token from the readable `kanjoos_csrf` cookie. */
+export function getCsrfToken(): string | null {
+  return readCookie(CSRF_COOKIE_NAME);
+}
+
+/** True when a readable CSRF cookie indicates an active cookie-based session. */
+export function hasSession(): boolean {
+  return Boolean(getCsrfToken());
+}
+
+/** Remove any legacy access token left over from pre-cookie sessions. */
+export function clearLegacyToken(): void {
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    if (localStorage.getItem(TOKEN_KEY) !== null) localStorage.removeItem(TOKEN_KEY);
+    if (sessionStorage.getItem(TOKEN_KEY) !== null) sessionStorage.removeItem(TOKEN_KEY);
   } catch {
     // storage unavailable
+  }
+}
+
+clearLegacyToken();
+
+/** @deprecated Access tokens live in HttpOnly cookies; kept for compatibility. */
+export function getToken(): string | null {
+  clearLegacyToken();
+  return null;
+}
+
+/** @deprecated No-op in cookie mode; kept for compatibility. */
+export function setToken(_token: string | null): void {
+  clearLegacyToken();
+}
+
+/** Signal other browser tabs about authentication changes (never carries tokens). */
+export function broadcastAuthEvent(type: 'login' | 'logout' | 'session_promoted'): void {
+  const payload = { type, at: Date.now(), nonce: Math.random() };
+  try {
+    localStorage.setItem(AUTH_EVENT_KEY, JSON.stringify(payload));
+    localStorage.removeItem(AUTH_EVENT_KEY);
+  } catch {
+    // storage unavailable
+  }
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(AUTH_EVENT_KEY);
+      channel.postMessage(payload);
+      channel.close();
+    }
+  } catch {
+    // BroadcastChannel unavailable
   }
 }
 
@@ -137,6 +216,10 @@ function extractDetail(payload: unknown): string {
   if (payload && typeof payload === 'object') {
     const obj = payload as Record<string, unknown>;
     if (typeof obj.detail === 'string') return obj.detail;
+    if (obj.detail && typeof obj.detail === 'object' && !Array.isArray(obj.detail)) {
+      const structured = obj.detail as Record<string, unknown>;
+      if (typeof structured.message === 'string') return structured.message;
+    }
     if (Array.isArray(obj.detail)) {
       return obj.detail
         .map((item) => {
@@ -155,74 +238,133 @@ function extractDetail(payload: unknown): string {
   return 'Request failed. Please try again.';
 }
 
+function innerDetail(payload: unknown): unknown {
+  if (payload && typeof payload === 'object' && 'detail' in payload) {
+    return (payload as { detail: unknown }).detail;
+  }
+  return payload;
+}
+
+async function parseErrorPayload(response: Response): Promise<unknown> {
+  try {
+    const text = await response.text();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  } catch {
+    return null;
+  }
+}
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
   skipUnauthorizedRedirect?: boolean;
+  /** Skip refresh-on-401 for credential/challenge verification endpoints. */
+  skipRefresh?: boolean;
   rawResponse?: boolean;
 }
 
-export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+function buildHeaders(options: RequestOptions): Headers {
   const headers = new Headers();
-  const token = getToken();
-  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const method = options.method ?? 'GET';
+  if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
+    const csrf = getCsrfToken();
+    if (csrf) headers.set('X-CSRF-Token', csrf);
+  }
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+  return headers;
+}
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+function fetchOnce(path: string, options: RequestOptions): Promise<Response> {
+  return fetch(`${API_BASE_URL}${path}`, {
     method: options.method ?? 'GET',
-    headers,
+    headers: buildHeaders(options),
+    credentials: 'include',
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     signal: options.signal,
   });
+}
 
-  if (response.status === 401) {
-    let detail: unknown = null;
+let refreshInFlight: Promise<boolean> | null = null;
+
+/** Rotate HttpOnly session cookies once; concurrent 401s share the same attempt. */
+export function refreshSession(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
     try {
-      const text = await response.text();
-      try {
-        detail = text ? JSON.parse(text) : null;
-      } catch {
-        detail = text;
+      const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+        method: 'POST',
+        headers: buildHeaders({ method: 'POST' }),
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        setSessionScope(null);
+        return false;
       }
+      const body = (await response.json().catch(() => null)) as RefreshResponse | null;
+      if (body?.session_scope) setSessionScope(body.session_scope);
+      return true;
     } catch {
-      detail = null;
+      setSessionScope(null);
+      return false;
+    } finally {
+      refreshInFlight = null;
     }
-    const message = extractDetail(detail);
-    const hadToken = Boolean(token);
-    if (hadToken) setToken(null);
-    if (hadToken && !options.skipUnauthorizedRedirect) unauthorizedHandler?.();
-    throw new ApiError(
-      401,
-      message === 'Request failed. Please try again.' ? 'Your session has expired. Please log in again.' : message,
-      detail,
-    );
-  }
+  })();
+  return refreshInFlight;
+}
 
+function trackSessionScope(body: unknown): void {
+  if (body && typeof body === 'object' && 'session_scope' in body) {
+    const scope = (body as { session_scope?: unknown }).session_scope;
+    if (scope === 'full' || scope === 'recovery_restricted') setSessionScope(scope);
+  }
+}
+
+async function parseResponse<T>(response: Response, rawResponse = false): Promise<T> {
   if (!response.ok) {
-    let detail: unknown = null;
-    try {
-      const text = await response.text();
-      try {
-        detail = text ? JSON.parse(text) : null;
-      } catch {
-        detail = text;
-      }
-    } catch {
-      detail = null;
+    const payload = await parseErrorPayload(response);
+    const message = extractDetail(payload);
+    if (response.status === 401 && message === 'Request failed. Please try again.') {
+      throw new ApiError(401, 'Your session has expired. Please log in again.', innerDetail(payload));
     }
-    throw new ApiError(response.status, extractDetail(detail), detail);
+    throw new ApiError(response.status, message, innerDetail(payload));
   }
-
-  if (options.rawResponse) return response as unknown as T;
+  if (rawResponse) return response as unknown as T;
   if (response.status === 204) return undefined as T;
   const text = await response.text();
   if (!text) return undefined as T;
   try {
-    return JSON.parse(text) as T;
+    const parsed = JSON.parse(text) as unknown;
+    trackSessionScope(parsed);
+    return parsed as T;
   } catch {
     return text as T;
   }
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  let response = await fetchOnce(path, options);
+
+  if (response.status === 401 && !options.skipRefresh && path !== '/api/auth/refresh') {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      // Retry the original request exactly once (no recursion).
+      response = await fetchOnce(path, options);
+    }
+  }
+  if (response.status === 401 && !options.skipUnauthorizedRedirect && path !== '/api/auth/refresh') {
+    // A failed refresh (or an unrefreshable 401) ends the session.
+    setSessionScope(null);
+    unauthorizedHandler?.();
+  }
+
+  return parseResponse<T>(response, options.rawResponse);
 }
 
 function qs(params: Record<string, string | number | boolean | null | undefined>): string {
@@ -235,23 +377,83 @@ function qs(params: Record<string, string | number | boolean | null | undefined>
 }
 
 /* ---------------- Auth ---------------- */
+const CHALLENGE_OPTIONS = { skipRefresh: true, skipUnauthorizedRedirect: true } as const;
+
 export const api = {
-  register: (body: { name: string; email: string; password: string }) =>
-    request<AuthResponse>('/api/auth/register', {
+  /* Phone OTP (default) */
+  phoneRequestOtp: (body: {
+    phone_number: string;
+    country_code?: string;
+    purpose: PhoneOtpPurpose;
+  }) => request<PhoneOtpChallenge>('/api/auth/phone/request-otp', { method: 'POST', body, ...CHALLENGE_OPTIONS }),
+
+  phoneResend: (body: { challenge_ref: string }) =>
+    request<PhoneOtpChallenge>('/api/auth/phone/resend', { method: 'POST', body, ...CHALLENGE_OPTIONS }),
+
+  phoneVerify: (body: {
+    challenge_ref: string;
+    code: string;
+    name?: string;
+    accept_terms?: boolean;
+    accept_privacy?: boolean;
+    email?: string;
+  }) => request<AuthResponse>('/api/auth/phone/verify', { method: 'POST', body, ...CHALLENGE_OPTIONS }),
+
+  /* Controlled email fallback & recovery */
+  recoveryStart: (body: { email?: string }) =>
+    request<RecoveryStartResponse>('/api/auth/recovery/start', { method: 'POST', body, ...CHALLENGE_OPTIONS }),
+
+  recoveryVerify: (body: { challenge_ref: string; code: string }) =>
+    request<AuthResponse>('/api/auth/recovery/verify', { method: 'POST', body, ...CHALLENGE_OPTIONS }),
+
+  recoveryStepUp: (body: { factor: StepUpFactor }) =>
+    request<StepUpStartResponse>('/api/auth/recovery/step-up', { method: 'POST', body }),
+
+  recoveryStepUpVerify: (body: { code: string; factor?: StepUpFactor; challenge_ref?: string }) =>
+    request<StepUpVerifyResponse>('/api/auth/recovery/step-up/verify', {
       method: 'POST',
       body,
-      skipUnauthorizedRedirect: true,
+      ...CHALLENGE_OPTIONS,
     }),
+
+  /* Security settings & sessions */
+  securityOverview: () => request<SecurityOverview>('/api/auth/security/overview'),
+  sessions: () => request<SessionsResponse>('/api/auth/sessions'),
+  revokeSession: (jti: string) =>
+    request<OkResponse>('/api/auth/sessions/revoke', { method: 'POST', body: { jti } }),
+  logoutAll: () => request<LogoutAllResponse>('/api/auth/logout-all', { method: 'POST', body: {} }),
+
+  phoneChangeRequest: (body: { phone_number: string; country_code?: string }) =>
+    request<PhoneChangeRequestResponse>('/api/auth/phone/change/request', { method: 'POST', body }),
+  phoneChangeConfirm: (body: { challenge_ref: string; code: string }) =>
+    request<PhoneChangeConfirmResponse>('/api/auth/phone/change/confirm', {
+      method: 'POST',
+      body,
+      ...CHALLENGE_OPTIONS,
+    }),
+  emailRequest: (body: { email: string }) =>
+    request<EmailRequestResponse>('/api/auth/email/request', { method: 'POST', body }),
+  emailVerify: (body: { challenge_ref: string; code: string }) =>
+    request<EmailVerifyResponse>('/api/auth/email/verify', {
+      method: 'POST',
+      body,
+      ...CHALLENGE_OPTIONS,
+    }),
+  removeEmail: (emailId: number | string) =>
+    request<OkResponse>(`/api/auth/email/${emailId}`, { method: 'DELETE' }),
+
+  /* Cookie session refresh */
+  refresh: () => request<RefreshResponse>('/api/auth/refresh', { method: 'POST', skipRefresh: true }),
+
+  /* Existing endpoints (preserved, secondary) */
+  register: (body: { name: string; email: string; password: string }) =>
+    request<AuthResponse>('/api/auth/register', { method: 'POST', body, ...CHALLENGE_OPTIONS }),
 
   login: (body: { email: string; password: string; mfa_code?: string }) =>
-    request<AuthResponse>('/api/auth/login', {
-      method: 'POST',
-      body,
-      skipUnauthorizedRedirect: true,
-    }),
+    request<AuthResponse>('/api/auth/login', { method: 'POST', body, ...CHALLENGE_OPTIONS }),
 
   demoLogin: () =>
-    request<AuthResponse>('/api/auth/demo', { method: 'POST', body: {}, skipUnauthorizedRedirect: true }),
+    request<AuthResponse>('/api/auth/demo', { method: 'POST', body: {}, ...CHALLENGE_OPTIONS }),
 
   me: () => request<User>('/api/auth/me'),
   logout: () => request<OkResponse>('/api/auth/logout', { method: 'POST' }),
@@ -429,6 +631,39 @@ export const api = {
     request<GameChatResponse>('/api/game/chat', { method: 'POST', body }),
   gameTranslate: (body: GameTranslateRequest) =>
     request<GameTranslateResponse>('/api/game/chat/translate', { method: 'POST', body }),
+
+  /* ---------------- Ported Invest & Learn curriculum / portfolio plan / guided chat ---------------- */
+  getMarketSearchItems: (q = '') =>
+    request<{ items: MarketSearchItem[] }>(`/api/game/market/search${qs({ q, as_items: 'true' })}`),
+  getMarketQuoteItem: (symbol: string) =>
+    request<MarketQuoteItem>(`/api/game/market/quote${qs({ symbol })}`),
+  getPlanAwarePortfolio: () =>
+    request<{
+      cash: string; total_value: string; realized_pnl: string;
+      initialized_from_plan_amount: string; acknowledged_plan_amount: string;
+      acknowledged_plan_version: number; current_plan_amount: string;
+      plan_change_detected: boolean; reset_count: number; is_virtual: true;
+      holdings: Array<{ symbol: string; quantity: number; avg_price: number; current_price: number }>;
+    }>('/api/game/portfolio'),
+  keepExistingPortfolio: () =>
+    request<{ portfolio: Record<string, unknown>; is_virtual: true }>(
+      '/api/game/portfolio/keep-existing', { method: 'POST', body: {} },
+    ),
+  resetPortfolio: (confirm = true, reason = 'plan_change_reset') =>
+    request<{ portfolio: Record<string, unknown>; is_virtual: true }>(
+      '/api/game/portfolio/reset', { method: 'POST', body: { confirm, reason } },
+    ),
+  getVirtualTrades: () =>
+    request<{ items: VirtualTrade[] }>('/api/game/trades?source=virtual&as_items=true'),
+  getVirtualWatchlistItems: () =>
+    request<{ items: WatchlistItem[] }>('/api/game/watchlist?as_items=true'),
+  getAlchemyCurriculum: () => request<AlchemyResponse>('/api/game/alchemy'),
+  submitAlchemyQuiz: (lessonId: string, selectedIndex: number) =>
+    request<AlchemyQuizResult>(`/api/game/alchemy/${encodeURIComponent(lessonId)}/quiz`, {
+      method: 'POST', body: { selected_index: selectedIndex },
+    }),
+  gameChatTree: (body: GameChatTreeRequest) =>
+    request<GameChatTreeResponse>('/api/game/chat', { method: 'POST', body }),
   bumpExpensePlanVersion: () =>
     request<{ expense_plan_version: number; is_virtual: boolean }>(
       '/api/game/expense-plan/version/bump', { method: 'POST', body: {} },

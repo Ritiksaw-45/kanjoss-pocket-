@@ -38,8 +38,34 @@ class Settings(BaseSettings):
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
+    smtp_password: str = ""
     smtp_from: str = "noreply@kanjoospocket.local"
     market_data_api_key: str = ""
+
+    # Phone-first authentication providers (no hardcoded vendor credentials).
+    sms_provider: str = "mock"  # mock | http
+    sms_provider_url: str = ""
+    sms_provider_api_key: str = ""
+    sms_provider_name: str = ""
+    sms_provider_body_template: str = '{"to":"{phone}","message":"Your Kanjoos verification code is {otp}"}'
+    sms_provider_notice_template: str = ""
+    sms_provider_headers: str = ""
+    sms_provider_success_field: str = ""
+    sms_provider_timeout_seconds: float = 8.0
+    email_provider: str = "mock"  # mock | smtp
+    otp_expire_seconds: int = 300
+    email_challenge_expire_seconds: int = 600
+    otp_resend_cooldown_seconds: int = 60
+    otp_max_attempts: int = 5
+    otp_max_requests_per_10m: int = 4
+    auth_provider_daily_limit: int = 500
+    phone_change_risk_wait_hours: int = 24
+    recycled_phone_block_days: int = 30
+    refresh_token_expire_days: int = 30
+    recovery_session_expire_minutes: int = 30
+    step_up_valid_minutes: int = 10
+    cookie_secure: bool = False
+    cookie_domain: str = ""
 
     rate_limit_per_minute: int = 120
     ai_rate_limit_per_minute: int = 30
@@ -74,7 +100,32 @@ class Settings(BaseSettings):
             raise ValueError(
                 "LIVE_PAYMENT_PROVIDER_SECRET must be at least 32 characters when live provider is enabled"
             )
+        if is_production:
+            if self.sms_provider.strip().lower() != "http" or not self.sms_provider_url.strip():
+                raise ValueError(
+                    "Production requires a configured real SMS provider (SMS_PROVIDER=http and SMS_PROVIDER_URL)"
+                )
+            if self.email_provider.strip().lower() != "smtp":
+                raise ValueError(
+                    "Production requires a real email provider (EMAIL_PROVIDER=smtp and SMTP_HOST)"
+                )
+            if not self.smtp_host.strip():
+                raise ValueError("SMTP_HOST is required when EMAIL_PROVIDER=smtp")
+            if not self.cookie_secure:
+                _logger.warning("Set COOKIE_SECURE=true and serve over HTTPS in production")
         return self
+
+    @property
+    def cookie_access_minutes(self) -> int:
+        """Short-lived browser access cookie; bearer token TTL remains configurable for scripts."""
+        return 15 if self.is_production else 60
+
+    @property
+    def mock_auth_providers(self) -> bool:
+        return (
+            self.sms_provider.strip().lower() == "mock"
+            or self.email_provider.strip().lower() == "mock"
+        )
 
     @property
     def is_production(self) -> bool:

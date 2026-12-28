@@ -55,6 +55,9 @@ export const PAYMENT_METHODS = ['UPI', 'Card', 'Cash', 'Net Banking', 'Bank Tran
 
 export const LANGUAGE_STORAGE_KEY = 'kanjoos_language';
 
+/** Cross-tab auth change signal (never carries tokens or PII). */
+export const AUTH_EVENT_KEY = 'kanjoos_auth_event';
+
 export function languageLabel(code: string): string {
   return LANGUAGES.find((l) => l.code === code)?.label ?? code;
 }

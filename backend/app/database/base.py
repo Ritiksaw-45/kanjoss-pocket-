@@ -62,12 +62,13 @@ def get_db(request: Request):
     """Per-request DB session with PostgreSQL RLS context set from the verified JWT subject."""
     db = SessionLocal()
     try:
-        auth = request.headers.get("authorization", "")
-        if auth.lower().startswith("bearer "):
-            from app.core.security import decode_token_payload
+        from app.core.security import COOKIE_SESSION, decode_token_payload
 
+        auth = request.headers.get("authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.cookies.get(COOKIE_SESSION, "")
+        if token:
             try:
-                payload = decode_token_payload(auth[7:].strip())
+                payload = decode_token_payload(token)
                 db.info["rls_user_id"] = payload["uid"]
             except Exception:  # noqa: BLE001 - invalid tokens are handled by get_current_user
                 pass

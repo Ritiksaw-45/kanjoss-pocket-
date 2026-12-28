@@ -49,6 +49,35 @@ def db_session(db_engine):
         session.close()
 
 
+class CookieAwareTestClient(TestClient):
+    """Mimics the browser frontend by sending the double-submit CSRF header for cookie sessions."""
+
+    def request(self, method, url, *args, **kwargs):
+        headers = dict(kwargs.get("headers") or {})
+        csrf = self.cookies.get("kanjoos_csrf")
+        has_auth = any(k.lower() == "authorization" for k in headers)
+        has_csrf = any(k.lower() == "x-csrf-token" for k in headers)
+        if csrf and str(method).upper() in ("POST", "PATCH", "PUT", "DELETE") and not has_auth and not has_csrf:
+            headers["X-CSRF-Token"] = csrf
+        kwargs["headers"] = headers
+        return super().request(method, url, *args, **kwargs)
+
+
+@pytest.fixture()
+def raw_client(db_engine, db_session):
+    """Plain TestClient for explicitly testing CSRF rejection."""
+    _hits.clear()
+    market_cache.clear()
+
+    def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    c = TestClient(app)
+    yield c
+    app.dependency_overrides.clear()
+
+
 @pytest.fixture()
 def client(db_engine, db_session):
     _hits.clear()
@@ -62,7 +91,7 @@ def client(db_engine, db_session):
 
     app.dependency_overrides[get_db] = override_get_db
     # No context manager: avoids running app lifespan (which seeds a separate DB).
-    c = TestClient(app)
+    c = CookieAwareTestClient(app)
     yield c
     app.dependency_overrides.clear()
 

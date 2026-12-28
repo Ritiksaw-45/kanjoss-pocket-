@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, getToken } from '../services/api';
+import { api, hasSession } from '../services/api';
 import type { LanguageCode } from '../types';
 import { LANGUAGE_STORAGE_KEY } from '../utils/constants';
 
@@ -24,7 +24,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<LanguageCode>(storedLanguage);
 
   useEffect(() => {
-    if (!getToken()) return;
+    if (!hasSession()) return;
     let active = true;
     api
       .getSettings()
@@ -52,7 +52,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore
     }
-    if (getToken()) {
+    if (hasSession()) {
       try {
         await api.updateSettings({ language: code });
       } catch {

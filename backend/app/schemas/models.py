@@ -122,17 +122,103 @@ class MFAStatusResponse(BaseModel):
 
 
 class UserOut(ORMModel):
+    """Legacy-compatible user shape; new phone/recovery endpoints use PhoneUserOut (masked only)."""
+
     id: int
+    public_id: str = ""
     name: str
-    email: str
+    email: str | None = None
+    phone_masked: str | None = None
+    phone_verified: bool = False
+    email_masked: str | None = None
+    email_verified: bool = False
+    primary_method: str = "password"
+    is_demo: bool
+    created_at: datetime
+
+
+class PhoneUserOut(BaseModel):
+    """PII-minimized user shape: masked contact details only, no raw phone or email."""
+
+    id: int
+    public_id: str
+    name: str
+    phone_masked: str | None = None
+    phone_verified: bool = False
+    email_masked: str | None = None
+    email_verified: bool = False
+    primary_method: str
     is_demo: bool
     created_at: datetime
 
 
 class TokenResponse(BaseModel):
     access_token: str
+    refresh_token: str | None = None
+    csrf_token: str | None = None
     token_type: str = "bearer"
+    session_scope: str = "full"
     user: UserOut
+
+
+class PhoneAuthResponse(BaseModel):
+    access_token: str
+    refresh_token: str | None = None
+    csrf_token: str | None = None
+    token_type: str = "bearer"
+    session_scope: str = "full"
+    user: PhoneUserOut
+
+
+class PhoneOTPRequest(BaseModel):
+    phone_number: str = Field(min_length=6, max_length=24)
+    country_code: str = Field(default="+91", max_length=8)
+    purpose: Literal["login", "register"] = "login"
+
+
+class ChallengeRefRequest(BaseModel):
+    challenge_ref: str = Field(min_length=8, max_length=120)
+
+
+class PhoneOTPVerifyRequest(BaseModel):
+    challenge_ref: str = Field(min_length=8, max_length=120)
+    code: str = Field(min_length=4, max_length=12)
+    name: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=255)
+    accept_terms: bool = False
+    accept_privacy: bool = False
+
+
+class RecoveryStartRequest(BaseModel):
+    email: str | None = Field(default=None, max_length=255)
+
+
+class RecoveryVerifyRequest(BaseModel):
+    challenge_ref: str = Field(min_length=8, max_length=120)
+    code: str = Field(min_length=4, max_length=12)
+
+
+class StepUpRequest(BaseModel):
+    factor: Literal["phone_otp", "totp", "verified_email"]
+
+
+class StepUpVerifyRequest(BaseModel):
+    factor: Literal["phone_otp", "totp", "verified_email"] | None = None
+    challenge_ref: str | None = Field(default=None, max_length=120)
+    code: str = Field(min_length=4, max_length=20)
+
+
+class PhoneChangeRequestModel(BaseModel):
+    phone_number: str = Field(min_length=6, max_length=24)
+    country_code: str = Field(default="+91", max_length=8)
+
+
+class EmailRequestModel(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+
+
+class SessionRevokeRequest(BaseModel):
+    jti: str = Field(min_length=8, max_length=64)
 
 
 # ---------- Transactions ----------
