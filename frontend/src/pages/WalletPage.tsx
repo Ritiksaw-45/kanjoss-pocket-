@@ -110,7 +110,7 @@ export function WalletPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex items-center gap-3">
-          <KanjoosMascot size="sm" mood="saving" />
+          <KanjoosMascot size="md" mood="celebrate" />
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-ink">E-Wallet</h1>
             <p className="mt-1 text-sm text-muted">Your tracked money notebook — starting balance plus recorded income and expenses.</p>

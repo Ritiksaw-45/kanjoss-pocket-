@@ -23,7 +23,7 @@ export function PremiumWalletCard({
           <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/75">Kanjoos Pocket AI</p>
           <p className="mt-1 text-sm font-semibold text-white/90">Tracked E-Wallet</p>
         </div>
-        <KanjoosMascot size="xs" mood="saving" />
+        <KanjoosMascot size="sm" mood="celebrate" />
       </div>
 
       <div className="relative z-10 mt-6">
@@ -44,7 +44,7 @@ export function PremiumWalletCard({
             <span className="tabular">−{formatINR(totalExpenses)}</span>
           </span>
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-[10px] font-semibold tracking-wide text-white">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/30 bg-white/15 px-2.5 py-1 text-[10px] font-semibold tracking-wide text-white">
           <ShieldCheck className="h-3.5 w-3.5" /> SIMULATED
         </span>
       </div>

@@ -50,14 +50,14 @@ No existing features, accounts, transactions, wallets, or migrations were discar
 ## 8. Light fintech design across all pages (Parts 4–6) ✅
 - Cool ocean/teal light tokens in `tailwind.config.js` and `index.css`: `#EDF6F9` glacier background, `#FFFFFF` rounded cards, `#0B2538` deep-ocean ink, `#0E7490`/`#06B6D4` cyan-teal `gradient-brand`, `.wallet-card` deep-navy→ocean-teal gradient, cool chart/accent palette, light shadows/tooltips, matching theme-color and PWA manifest, global light adaptation for legacy translucent dark utilities.
 - Premium wallet card (`PremiumWalletCard.tsx`) integrated into Dashboard and Wallet using real balance/income/expense figures and `SIMULATED` label; no hardcoded balances.
-- **Evidence:** `frontend/tailwind.config.js`, `frontend/src/index.css`, `frontend/index.html`, `frontend/public/manifest.webmanifest`, `frontend/src/components/Card.tsx`, `frontend/src/components/PremiumWalletCard.tsx`, `frontend/src/components/KanjoosMascot.test.tsx`.
+- **Evidence:** `frontend/tailwind.config.js`, `frontend/src/index.css`, `frontend/src/theme.test.ts` (WCAG contrast assertions: ink ≥7:1 and muted ≥4.5:1 on all light surfaces, white button labels ≥4.5:1 on primary/danger fills), `frontend/index.html`, `frontend/public/manifest.webmanifest`, `frontend/src/components/Card.tsx`, `frontend/src/components/PremiumWalletCard.tsx`, `frontend/src/components/KanjoosMascot.test.tsx`; live browser contrast audit found 0 low-contrast text nodes across 9 routes.
 
 ## 9. Dynamic responsive navbar (Part 5) ✅
 - `AppLayout.tsx`: sticky white top bar with brand, desktop dropdown groups (Money / Pay / Grow / Insights), active-route highlighting, collapsible desktop sidebar, profile menu (account & security, settings, log out), back/forward/refresh history controls, global search, language selector, notifications; mobile hamburger drawer + fixed bottom nav; auth-aware controls (profile hidden when signed out, guest footer when signed in); Escape/outside-click/route-change close; z-index layering keeps drawers/modals above header and bottom nav clear of content (`pb-28`).
 - **Evidence:** `frontend/src/components/AppLayout.tsx`, `frontend/src/components/AppLayout.test.tsx` (4 tests: drawer/Escape, history controls + bottom nav, desktop dropdowns + signed-out profile, authenticated profile + logout).
 
 ## 10. Animated original Kanjoos mascot (Part 6) ✅
-- Volumetric 3D-style original SVG mascot (`KanjoosMascot.tsx`): clay-render radial shading, specular highlights, extruded ears/feet/coin thickness, soft pulsing contact shadow, CSS perspective 3D turn (`kanjoos-3d-turn`), blinking eyes and floating 3D rupee coin, with contextual moods (`happy`, `saving`, `thinking`, `alert`, `celebrate`), reduced-motion support, no external assets, no API keys. Consistent in Brand and on Dashboard, Reports, Scan & Pay, My QR, Invest & Learn, Mayura and Auth headers.
+- Wild, expressive 3D-style original SVG mascot (`KanjoosMascot.tsx`): clay-render radial shading, specular highlights, extruded ears/feet/coin thickness, spiky wobbling tuft, oversized bulging eyes with wild glints, mischievous fanged grin, orbiting mini rupee coins, electric sparks, soft pulsing contact shadow, and a lively CSS perspective 3D roll (`kanjoos-3d-turn`), with contextual moods (`happy`, `saving`, `thinking`, `alert`, `celebrate`), reduced-motion support, no external assets, no API keys. Displayed prominently on Dashboard, Wallet, Mayura and Auth, and consistently in Brand, Reports, Scan & Pay, My QR and Invest & Learn.
 - **Evidence:** `frontend/src/components/KanjoosMascot.tsx`, `frontend/src/index.css` keyframes + `@media (prefers-reduced-motion: reduce)`, `frontend/src/components/KanjoosMascot.test.tsx` (3 tests).
 
 ## 11. Responsive layout verification (Parts 7–8) ✅
@@ -74,7 +74,7 @@ No existing features, accounts, transactions, wallets, or migrations were discar
 | Check | Result |
 |---|---|
 | `backend: python -m pytest -q` | **85 passed**, 0 failed |
-| `frontend: npm test -- --run` | **14 files / 56 tests passed**, 0 failed |
+| `frontend: npm test -- --run` | **15 files / 58 tests passed**, 0 failed |
 | `frontend: npm run build` (`tsc --noEmit && vite build`) | 0 TypeScript errors, build succeeded; `frontend_dist/` rebuilt from fresh `dist/` |
 | `backend: python -m alembic heads` | Single head `d0e1f2a3b4c5`; clean `upgrade head` → `downgrade -1` → `upgrade head` on temp SQLite DB |
 | `verify_game_live.py` | **22/22 passed** (live Sarvam chat `sarvam_chat`, Mayura `mayura:v1`, Prism, quotes, trades) |

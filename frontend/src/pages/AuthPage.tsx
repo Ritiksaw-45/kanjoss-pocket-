@@ -468,7 +468,7 @@ export function AuthPage() {
               in 11 Indian languages.
             </p>
             <div className="mt-5 hidden lg:block">
-              <KanjoosMascot size="md" mood="happy" message="I help you keep more of what you earn." />
+              <KanjoosMascot size="lg" mood="celebrate" message="I help you keep more of what you earn." />
             </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">

@@ -14,6 +14,8 @@ describe('KanjoosMascot and PremiumWalletCard', () => {
     expect(svg.querySelector('.kanjoos-bob')).toBeTruthy();
     expect(svg.querySelector('.kanjoos-blink')).toBeTruthy();
     expect(svg.querySelector('.kanjoos-coin')).toBeTruthy();
+    expect(svg.querySelector('.kanjoos-orbit')).toBeTruthy();
+    expect(svg.querySelector('.kanjoos-tuft')).toBeTruthy();
     expect(screen.getByText('Nice saving!')).toBeInTheDocument();
   });
 

@@ -147,51 +147,63 @@ canvas,
 
 /* 3D Kanjoos mascot motion (SVG clay-render + CSS perspective, no external assets) */
 .kanjoos-3d-stage {
-  perspective: 420px;
+  perspective: 380px;
 }
 .kanjoos-3d-figure {
   transform-style: preserve-3d;
-  transform-origin: center 72%;
-  animation: kanjoos-3d-turn 5.6s ease-in-out infinite;
-  filter: drop-shadow(0 10px 14px rgba(8, 47, 73, 0.18));
+  transform-origin: center 74%;
+  animation: kanjoos-3d-turn 4.4s ease-in-out infinite;
+  filter: drop-shadow(0 12px 16px rgba(8, 47, 73, 0.22));
 }
 .kanjoos-bob,
 .kanjoos-blink,
 .kanjoos-coin,
+.kanjoos-orbit,
+.kanjoos-tuft,
 .kanjoos-sparkle,
 .kanjoos-shadow {
   transform-box: fill-box;
   transform-origin: center;
 }
 @keyframes kanjoos-3d-turn {
-  0%, 100% { transform: rotateY(-10deg) rotateX(4deg) translateZ(0); }
-  50% { transform: rotateY(10deg) rotateX(-3deg) translateZ(6px); }
+  0%, 100% { transform: rotateY(-16deg) rotateX(5deg) rotateZ(-4deg) translateZ(0); }
+  50% { transform: rotateY(16deg) rotateX(-4deg) rotateZ(4deg) translateZ(8px); }
 }
 @keyframes kanjoos-bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-4px); }
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  50% { transform: translateY(-6px) scale(0.97, 1.04); }
 }
 @keyframes kanjoos-shadow {
-  0%, 100% { transform: scale(1); opacity: 0.3; }
-  50% { transform: scale(0.82); opacity: 0.16; }
+  0%, 100% { transform: scale(1); opacity: 0.32; }
+  50% { transform: scale(0.78); opacity: 0.15; }
 }
 @keyframes kanjoos-blink {
-  0%, 92%, 100% { transform: scaleY(1); }
-  95% { transform: scaleY(0.08); }
+  0%, 90%, 100% { transform: scaleY(1); }
+  93%, 96% { transform: scaleY(0.08); }
 }
 @keyframes kanjoos-coin {
-  0%, 100% { transform: translateY(0) rotateY(-18deg) rotate(-4deg); }
-  50% { transform: translateY(-8px) rotateY(18deg) rotate(8deg); }
+  0%, 100% { transform: translateY(0) rotateY(-28deg) rotate(-10deg); }
+  50% { transform: translateY(-10px) rotateY(28deg) rotate(12deg); }
+}
+@keyframes kanjoos-orbit {
+  0%, 100% { transform: rotate(-8deg) translateY(0); }
+  50% { transform: rotate(8deg) translateY(-5px); }
+}
+@keyframes kanjoos-tuft {
+  0%, 100% { transform: rotate(-7deg); }
+  50% { transform: rotate(9deg); }
 }
 @keyframes kanjoos-sparkle {
-  0%, 100% { opacity: 0.4; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.15); }
+  0%, 100% { opacity: 0.45; transform: scale(0.82) rotate(-6deg); }
+  50% { opacity: 1; transform: scale(1.18) rotate(8deg); }
 }
-.kanjoos-bob { animation: kanjoos-bob 2.8s ease-in-out infinite; }
-.kanjoos-shadow { animation: kanjoos-shadow 2.8s ease-in-out infinite; }
-.kanjoos-blink { animation: kanjoos-blink 4.2s ease-in-out infinite; }
-.kanjoos-coin { animation: kanjoos-coin 2.2s ease-in-out infinite; }
-.kanjoos-sparkle { animation: kanjoos-sparkle 2.4s ease-in-out infinite; }
+.kanjoos-bob { animation: kanjoos-bob 2.1s ease-in-out infinite; }
+.kanjoos-shadow { animation: kanjoos-shadow 2.1s ease-in-out infinite; }
+.kanjoos-blink { animation: kanjoos-blink 3.8s ease-in-out infinite; }
+.kanjoos-coin { animation: kanjoos-coin 1.8s ease-in-out infinite; }
+.kanjoos-orbit { animation: kanjoos-orbit 2.6s ease-in-out infinite; }
+.kanjoos-tuft { animation: kanjoos-tuft 1.6s ease-in-out infinite; }
+.kanjoos-sparkle { animation: kanjoos-sparkle 1.4s ease-in-out infinite; }
 
 :focus-visible {
   outline: 2px solid var(--primary);

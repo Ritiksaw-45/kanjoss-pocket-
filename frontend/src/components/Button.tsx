@@ -14,7 +14,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-primary text-background hover:bg-primary-soft shadow-glow font-semibold',
+  primary: 'bg-primary text-background hover:bg-[#0C5D7A] shadow-glow font-semibold',
   secondary: 'bg-surface text-ink hover:bg-white/10 border border-white/10 font-semibold',
   outline: 'border border-primary/60 text-primary hover:bg-primary/10 font-medium',
   ghost: 'text-muted hover:text-ink hover:bg-white/[0.06] font-medium',

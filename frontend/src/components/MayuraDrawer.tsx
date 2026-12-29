@@ -18,7 +18,7 @@ export function MayuraDrawer() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Open Mayura AI Assistant"
-        className="fixed bottom-20 right-4 z-40 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-background shadow-glow transition hover:bg-primary-soft md:bottom-6 md:right-6"
+        className="fixed bottom-20 right-4 z-40 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-background shadow-glow transition hover:bg-[#0C5D7A] md:bottom-6 md:right-6"
       >
         <Bot className="h-5 w-5" />
         <span className="hidden sm:inline">Ask Mayura</span>
