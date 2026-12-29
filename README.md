@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Kanjoos Pocket AI
 
 An AI-powered personal money manager and financial literacy platform for students. It is a **tracking wallet** with an explicitly **`SIMULATED` QR / P2P payment demo engine** — it does not hold real money, execute real payments, place real trades, or provide investment advice.
@@ -140,3 +141,6 @@ Executed on 2026-12-28 in the project directory (phone-first auth + Invest & Lea
 - This app tracks a personal wallet; it is **not** a bank, payment processor, or broker.
 - Game portfolio, chart lessons, and market samples are educational simulations using historical/delayed data — never real trade recommendations.
 - Pocket Strength is a habit mirror based on user-entered data, not a credit score or financial judgement.
+=======
+# kanjoss-pocket-
+>>>>>>> origin/main
