@@ -347,7 +347,9 @@ async function parseResponse<T>(response: Response, rawResponse = false): Promis
     if (response.status === 401 && message === 'Request failed. Please try again.') {
       throw new ApiError(401, 'Your session has expired. Please log in again.', innerDetail(payload));
     }
-    throw new ApiError(response.status, message, innerDetail(payload));
+    const retryAfter = response.status === 429 ? response.headers.get('Retry-After')?.trim() : null;
+    const waitHint = retryAfter && /^\d+$/.test(retryAfter) ? ` (try again in ${retryAfter}s)` : '';
+    throw new ApiError(response.status, `${message}${waitHint}`, innerDetail(payload));
   }
   if (rawResponse) return response as unknown as T;
   if (response.status === 204) return undefined as T;

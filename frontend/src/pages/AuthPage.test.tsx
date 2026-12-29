@@ -363,4 +363,64 @@ describe('AuthPage (phone-first)', () => {
     await userEvent.click(legacyLoginButton());
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Invalid email or password'));
   });
+
+  it('never double-prefixes the dial code when a full phone number is pasted', async () => {
+    const fetchMock = makeFetchMock({
+      '/api/auth/phone/request-otp': () =>
+        jsonResponse({
+          challenge_ref: 'ch-intl',
+          expires_in: 300,
+          resend_after: 30,
+          delivery: 'mock',
+          mock_provider: true,
+          dev_otp: '391204',
+        }),
+      '/api/auth/phone/verify': () => authResponse(),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAuth();
+
+    await userEvent.type(screen.getByLabelText(/phone number/i), '+91 98888 77777');
+    await userEvent.click(screen.getByRole('button', { name: /send otp/i }));
+    expect(await screen.findByTestId('dev-otp-hint')).toHaveTextContent('391204');
+    expect(JSON.parse(String(callsTo(fetchMock, '/api/auth/phone/request-otp')[0]?.[1]?.body))).toEqual({
+      phone_number: '+91 98888 77777',
+      purpose: 'login',
+    });
+
+    await userEvent.type(screen.getByLabelText(/6-digit verification code/i), '391204');
+    await userEvent.click(screen.getByRole('button', { name: /verify & continue/i }));
+    await waitFor(() => expect(screen.getByText('DASHBOARD HOME')).toBeInTheDocument());
+  });
+
+  it('strips a redundant national dial-code prefix before requesting an OTP', async () => {
+    const fetchMock = makeFetchMock({
+      '/api/auth/phone/request-otp': () =>
+        jsonResponse({ challenge_ref: 'ch-prefix', expires_in: 300, resend_after: 30, delivery: 'sent' }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAuth();
+
+    await userEvent.type(screen.getByLabelText(/phone number/i), '919888877777');
+    await userEvent.click(screen.getByRole('button', { name: /send otp/i }));
+    await waitFor(() => expect(callsTo(fetchMock, '/api/auth/phone/request-otp')).toHaveLength(1));
+    expect(JSON.parse(String(callsTo(fetchMock, '/api/auth/phone/request-otp')[0]?.[1]?.body))).toEqual({
+      phone_number: '9888877777',
+      country_code: '+91',
+      purpose: 'login',
+    });
+  });
+
+  it('shows the Retry-After wait time when OTP requests are rate limited', async () => {
+    const rateLimited = new Response(
+      JSON.stringify({ detail: { code: 'otp_rate_limited', message: 'Too many codes requested for this contact.' } }),
+      { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '600' } },
+    );
+    vi.stubGlobal('fetch', makeFetchMock({ '/api/auth/phone/request-otp': () => rateLimited }));
+    renderAuth();
+
+    await userEvent.type(screen.getByLabelText(/phone number/i), '9888877777');
+    await userEvent.click(screen.getByRole('button', { name: /send otp/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/too many codes requested.*try again in 600s/i);
+  });
 });

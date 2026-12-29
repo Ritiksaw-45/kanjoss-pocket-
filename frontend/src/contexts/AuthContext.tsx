@@ -28,8 +28,7 @@ interface AuthContextValue {
   deleteAccount: (password: string) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<number>;
   requestPhoneOtp: (
-    phoneNumber: string,
-    countryCode: string,
+    phone: { phone_number: string; country_code: string },
     purpose: PhoneOtpPurpose,
   ) => Promise<PhoneOtpChallenge>;
   resendPhoneOtp: (challengeRef: string) => Promise<PhoneOtpChallenge>;
@@ -172,8 +171,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const requestPhoneOtp = useCallback(
-    (phoneNumber: string, countryCode: string, purpose: PhoneOtpPurpose) =>
-      api.api.phoneRequestOtp({ phone_number: phoneNumber, country_code: countryCode, purpose }),
+    (phone: { phone_number: string; country_code: string }, purpose: PhoneOtpPurpose) =>
+      api.api.phoneRequestOtp({
+        phone_number: phone.phone_number,
+        ...(phone.country_code ? { country_code: phone.country_code } : {}),
+        purpose,
+      }),
     [],
   );
   const resendPhoneOtp = useCallback(

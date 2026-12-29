@@ -39,6 +39,10 @@ def normalize_phone(phone_number: str | None, country_code: str = "+91") -> str 
         if not (1 <= len(cc) <= 3):
             return None
         national = re.sub(r"\D", "", raw).lstrip("0")
+        # Users often paste their full number (e.g. "919876543210" while "+91" is selected).
+        # Strip a redundant leading dial code so the country code is never applied twice.
+        if national.startswith(cc) and 8 <= len(national) - len(cc) <= 15:
+            national = national[len(cc):].lstrip("0")
         digits = cc + national
     if not digits.isdigit() or not (8 <= len(digits) <= 15):
         return None

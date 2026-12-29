@@ -20,6 +20,14 @@ def test_phone_e164_normalization_international():
     assert normalize_phone("00447911123456") == "+447911123456"
 
 
+def test_normalize_phone_never_double_prefixes_dial_code():
+    """Pasted full numbers with a country code already present must not be prefixed twice."""
+    assert normalize_phone("919876543210") == "+919876543210"
+    assert normalize_phone("919876543210", "+91") == "+919876543210"
+    assert normalize_phone("14155552671", "+1") == "+14155552671"
+    assert normalize_phone("9876543210", "+91") == "+919876543210"
+
+
 def test_masking_helpers():
     assert mask_phone("+919876543210").startswith("+91")
     assert mask_phone("+919876543210").endswith("3210")

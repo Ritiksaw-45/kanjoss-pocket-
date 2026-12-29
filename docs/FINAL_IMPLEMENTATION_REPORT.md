@@ -73,8 +73,8 @@ No existing features, accounts, transactions, wallets, or migrations were discar
 
 | Check | Result |
 |---|---|
-| `backend: python -m pytest -q` | **84 passed**, 0 failed |
-| `frontend: npm test -- --run` | **14 files / 53 tests passed**, 0 failed |
+| `backend: python -m pytest -q` | **85 passed**, 0 failed |
+| `frontend: npm test -- --run` | **14 files / 56 tests passed**, 0 failed |
 | `frontend: npm run build` (`tsc --noEmit && vite build`) | 0 TypeScript errors, build succeeded; `frontend_dist/` rebuilt from fresh `dist/` |
 | `backend: python -m alembic heads` | Single head `d0e1f2a3b4c5`; clean `upgrade head` → `downgrade -1` → `upgrade head` on temp SQLite DB |
 | `verify_game_live.py` | **22/22 passed** (live Sarvam chat `sarvam_chat`, Mayura `mayura:v1`, Prism, quotes, trades) |

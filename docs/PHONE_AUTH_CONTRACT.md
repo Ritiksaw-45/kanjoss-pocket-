@@ -26,6 +26,7 @@ Phone OTP is the **default** login and registration experience. Email/password r
 - `POST /api/auth/phone/request-otp` `{ phone_number, country_code?: "+91", purpose: "login" | "register" }`
   → `200 { challenge_ref, expires_in, resend_after, delivery: "sent"|"mock", mock_provider?: boolean, dev_otp?: string }`
   Always generic; never reveals whether an account exists. `dev_otp` appears ONLY in non-production with the dev mock provider.
+  Accepts national digits with `country_code` or a full E.164/`00`-prefixed number (send `country_code` omitted/empty); a redundant dial-code prefix is stripped rather than applied twice.
   `503 { detail, code: "sms_unavailable" }` on provider failure/outage; `429` on abuse/cooldown.
 - `POST /api/auth/phone/resend` `{ challenge_ref }` → same shape; `429` during cooldown.
 - `POST /api/auth/phone/verify` `{ challenge_ref, code, name?, accept_terms?, accept_privacy? }`

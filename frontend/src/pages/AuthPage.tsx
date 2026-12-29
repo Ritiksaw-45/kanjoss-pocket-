@@ -46,6 +46,20 @@ function validatePhone(raw: string): string | null {
   return null;
 }
 
+/** Normalize pasted national/international numbers without double-prefixing the dial code. */
+function preparePhonePayload(raw: string, countryCode: string): { phone_number: string; country_code: string } {
+  const trimmed = raw.trim();
+  const ccDigits = normalizePhoneDigits(countryCode);
+  if (trimmed.startsWith('+') || trimmed.startsWith('00')) {
+    return { phone_number: trimmed, country_code: '' };
+  }
+  let digits = normalizePhoneDigits(trimmed).replace(/^0+/, '');
+  if (ccDigits && digits.startsWith(ccDigits) && digits.length - ccDigits.length >= 7) {
+    digits = digits.slice(ccDigits.length);
+  }
+  return { phone_number: digits, country_code: countryCode };
+}
+
 function DevOtpHint({ challenge }: { challenge: { mock_provider?: boolean; dev_otp?: string } | null }) {
   if (!challenge?.mock_provider || !challenge.dev_otp) return null;
   return (
@@ -53,7 +67,7 @@ function DevOtpHint({ challenge }: { challenge: { mock_provider?: boolean; dev_o
       data-testid="dev-otp-hint"
       className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning"
     >
-      Dev mock OTP: <strong className="font-mono">{challenge.dev_otp}</strong>
+      Local dev only — mock SMS code: <strong className="font-mono">{challenge.dev_otp}</strong>
     </p>
   );
 }
@@ -168,8 +182,7 @@ export function AuthPage() {
     setPhoneBusy(true);
     try {
       const challenge = await requestPhoneOtp(
-        normalizePhoneDigits(phoneNumber),
-        countryCode,
+        preparePhonePayload(phoneNumber, countryCode),
         phonePurpose,
       );
       setPhoneChallenge(challenge);
@@ -261,8 +274,7 @@ export function AuthPage() {
     setPhoneBusy(true);
     try {
       const challenge = await requestPhoneOtp(
-        normalizePhoneDigits(phoneNumber),
-        countryCode,
+        preparePhonePayload(phoneNumber, countryCode),
         purpose,
       );
       setPhoneChallenge(challenge);
