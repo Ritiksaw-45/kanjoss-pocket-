@@ -1,11 +1,12 @@
 <<<<<<< HEAD
 # Kanjoos Pocket AI
 
-An AI-powered personal money manager and financial literacy platform for students. It is a **tracking wallet** with an explicitly **`SIMULATED` QR / P2P payment demo engine** — it does not hold real money, execute real payments, place real trades, or provide investment advice.
+KANJOOS POCKET AI is an AI-powered smart wallet and personal finance management platform designed to help users manage their money efficiently. It provides features such as expense tracking, smart budgeting, savings goals, transaction history, QR-based payment support, and an AI financial assistant. It aims to make everyday financial management smarter, easier, and more accessible through AI and multilingual support.
 
 - **Frontend:** React 18 + TypeScript + Vite + Tailwind + React Router + Recharts + Lucide + React Hook Form + Zod
 - **Backend:** Python 3.11 + FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic + PostgreSQL (SQLite fallback)
 - **AI:** Real Sarvam Mayura (`mayura:v1`), Sarvam Prism (`sarvam-prism`) and Sarvam chat (`sarvam-105b`), server-side only
+- **Deployment:** Docker Compose and a Streamlit starter interface (`streamlit_app.py`)
 - **Money:** All arithmetic uses `Decimal` with 2-decimal quantization; JSON transports amounts as `"1234.50"` strings so JavaScript never loses precision.
 
 ## Quick start (local development)
