@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertCircle, Bot, Languages, Mic, Send, Sparkles, Trash2, UserRound } from 'lucide-react';
-import type { ChatMessage, ChatTranslation, LanguageCode } from '../types';
+import type { ApiError, ChatMessage, ChatTranslation, LanguageCode } from '../types';
 import { SUGGESTED_QUESTIONS, languageLabel } from '../utils/constants';
 import { Button } from './Button';
 import { Badge } from './Feedback';
@@ -28,11 +28,23 @@ function speechRecognition(): SpeechCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export function TranslationBadge({ translation }: { translation: ChatTranslation | null }) {
-  if (!translation) return null;
-  if (translation.error) {
+export function TranslationBadge({
+  translation,
+  generationError,
+}: {
+  translation: ChatTranslation | null;
+  generationError?: ApiError;
+}) {
+  if (!translation && !generationError) return null;
+  const apiError = translation?.error;
+  const codeOf = (e: ApiError) => (typeof e === 'object' && e !== null ? e.code : undefined);
+  if (codeOf(apiError) === 'assistant_error' || codeOf(generationError) === 'assistant_error') {
+    return <Badge tone="warning">Assistant unavailable — your message was saved</Badge>;
+  }
+  if (apiError) {
     return <Badge tone="warning">Translation unavailable — original response shown</Badge>;
   }
+  if (!translation) return null;
   if (!translation.applied) return <Badge tone="neutral">Answered in {languageLabel('en-IN')}</Badge>;
   return (
     <Badge tone="success">
@@ -196,7 +208,10 @@ export function ChatComposer({
               key={q}
               type="button"
               disabled={sending}
-              onClick={() => void onSend(q).then((ok) => ok && onChange(''))}
+              onClick={() => {
+                onChange(q);
+                void onSend(q).then((ok) => ok && onChange(''));
+              }}
               className="rounded-full border border-white/10 bg-surface px-2.5 py-1 text-[11px] text-muted transition hover:border-primary/50 hover:text-ink disabled:opacity-50"
             >
               {q}
@@ -208,7 +223,7 @@ export function ChatComposer({
       {error && (
         <div role="alert" className="flex items-start gap-2 rounded-xl border border-error/40 bg-error/10 px-3 py-2.5 text-xs text-error">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error} — your message is still in the input box.</span>
+          <span>{error}{value.trim() ? ' — your message is still in the input box.' : ''}</span>
         </div>
       )}
 

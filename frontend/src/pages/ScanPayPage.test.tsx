@@ -39,7 +39,7 @@ function renderPage(initialEntry = '/scan-pay') {
 
 describe('ScanPayPage', () => {
   beforeEach(() => {
-    vi.mocked(api.scanQR).mockResolvedValue({ valid: true, receiver, expires_at: '2027-01-01T10:00:00Z', is_simulated: true });
+    vi.mocked(api.scanQR).mockResolvedValue({ valid: true, receiver, qr_token_id: 88, expires_at: '2027-01-01T10:00:00Z', is_simulated: true });
     vi.mocked(api.lookupPaymentUser).mockResolvedValue({ found: true, user: receiver });
     vi.mocked(api.initiatePayment).mockResolvedValue({
       transaction_id: 9001,
@@ -79,6 +79,7 @@ describe('ScanPayPage', () => {
 
     expect(await screen.findByTestId('confirm-step')).toHaveTextContent('₹125.00');
     expect(api.initiatePayment).toHaveBeenCalledTimes(1);
+    expect(api.initiatePayment).toHaveBeenCalledWith(expect.objectContaining({ qr_token_id: 88 }));
     expect(api.confirmPayment).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByTestId('confirm-pay'));

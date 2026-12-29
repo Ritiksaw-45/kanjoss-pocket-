@@ -29,7 +29,7 @@ Phone OTP is the **default** login and registration experience. Email/password r
   `503 { detail, code: "sms_unavailable" }` on provider failure/outage; `429` on abuse/cooldown.
 - `POST /api/auth/phone/resend` `{ challenge_ref }` → same shape; `429` during cooldown.
 - `POST /api/auth/phone/verify` `{ challenge_ref, code, name?, accept_terms?, accept_privacy? }`
-  → `200 AuthResponse`. Unknown verified phone with `purpose=register` requires `name` (2-120 chars) + `accept_terms: true` + `accept_privacy: true`, creates account with immutable `public_id` and attaches verified phone. Known phone logs in (never creates duplicate). Wrong/expired/reused code → `401`.
+  → `200 AuthResponse`. Unknown verified phone with `purpose=register` requires `name` (2-120 chars) + `accept_terms: true` + `accept_privacy: true`, creates account with immutable `public_id` and attaches verified phone. Known phone logs in (never creates duplicate). Wrong/expired/reused code → `401 { detail: "Invalid or expired verification code" }`. After a **valid** OTP only (proof of phone control), a number with no account on `purpose=login` gets `401 { detail: { code: "phone_not_registered", message: "..." } }` and an existing number on `purpose=register` gets `401 { detail: { code: "phone_already_registered", message: "..." } }` so the UI can guide the user to the right mode with a fresh OTP. Pre-OTP responses remain non-enumerating.
 
 ### Controlled email fallback & recovery
 - `POST /api/auth/recovery/start` `{ email?: string }` → `200 { status: "accepted", challenge_ref?: string, masked_email?: string, expires_in?: number, resend_after?: number, delivery?: "sent"|"mock", mock_provider?: boolean, dev_otp?: string }`.

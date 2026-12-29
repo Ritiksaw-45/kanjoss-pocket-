@@ -196,13 +196,21 @@ def verify_phone_otp(
     is_register = challenge.purpose == "phone_register"
 
     if owner is None and not is_register:
+        # Safe to guide only AFTER a valid OTP proves control of the phone;
+        # OTP request and wrong/expired-code responses remain non-enumerating.
         record_auth_event(db, None, "phone_login_denied", outcome="denied", channel="sms", client_tag=client_tag(request))
-        raise HTTPException(status_code=401, detail=_GENERIC_AUTH_FAILURE)
+        raise HTTPException(status_code=401, detail={
+            "code": "phone_not_registered",
+            "message": "No account is linked to this number yet. Switch to Create account to sign up.",
+        })
     if owner is not None and is_register:
-        # Never create a duplicate account or expose account existence.
+        # Never create a duplicate account; guide to login only after OTP verification.
         record_auth_event(db, owner.user_id, "duplicate_phone_registration_denied", outcome="denied",
                           channel="sms", client_tag=client_tag(request))
-        raise HTTPException(status_code=401, detail=_GENERIC_AUTH_FAILURE)
+        raise HTTPException(status_code=401, detail={
+            "code": "phone_already_registered",
+            "message": "An account already exists for this number. Switch to Log in.",
+        })
 
     if owner is None:
         user = _create_phone_account(db, e164, dial_code_for_e164(e164), payload)

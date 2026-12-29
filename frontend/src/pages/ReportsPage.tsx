@@ -3,15 +3,25 @@ import { Download, FileBarChart, FileJson, PieChart, Sparkles, TrendingUp } from
 import { api } from '../services/api';
 import { useToast } from '../contexts/ToastContext';
 import { useAsync } from '../hooks/useAsync';
-import type { DashboardAnalyticsResponse, MonthlyReport } from '../types';
+import type { DashboardAnalyticsResponse, MonthlyReport, SpendingTrend } from '../types';
 import { errorMessage, formatINR, formatMonth, monthOptions, percent } from '../utils/money';
 import { Badge, EmptyState, ErrorState, LoadingSpinner } from '../components/Feedback';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Select } from '../components/FormFields';
 import { CategoryDonutWithLegend, ClusterScatterChart, MonthlyBarChart, TrendScatterChart } from '../components/Charts';
-import { MLModelCard } from '../components/MLModelCard';
 import { ProgressBar } from '../components/ProgressBar';
+import { KanjoosMascot } from '../components/KanjoosMascot';
+
+function directionSummary(direction: SpendingTrend['direction']): { badge: string; text: string; tone: 'primary' | 'success' | 'neutral' } {
+  if (direction === 'increasing') {
+    return { badge: 'Trending upward', text: 'Your recorded daily spending has been edging up lately.', tone: 'primary' };
+  }
+  if (direction === 'decreasing') {
+    return { badge: 'Trending downward', text: 'Your recorded daily spending has been easing down lately.', tone: 'success' };
+  }
+  return { badge: 'Steady', text: 'Your recorded daily spending has stayed fairly steady.', tone: 'neutral' };
+}
 
 export function ReportsPage() {
   const { showToast } = useToast();
@@ -36,13 +46,17 @@ export function ReportsPage() {
   const r = report.data;
   const a = analytics.data;
   const donutData = (r?.category_breakdown ?? []).map((c) => ({ name: c.category, value: Number(c.amount) }));
+  const trendSummary = a?.trend?.status === 'ready' ? directionSummary(a.trend.direction) : null;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">Reports</h1>
-          <p className="mt-1 text-sm text-muted">Monthly summaries, category insights, ML patterns and downloadable exports.</p>
+        <div className="flex items-center gap-3">
+          <KanjoosMascot size="sm" mood="thinking" />
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-ink">Reports</h1>
+            <p className="mt-1 text-sm text-muted">Monthly summaries, spending patterns and downloadable exports.</p>
+          </div>
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <Select
@@ -109,13 +123,11 @@ export function ReportsPage() {
         </>
       )}
 
-      {/* Analytics + ML */}
-      {analytics.loading && !analytics.data ? <LoadingSpinner label="Loading analytics…" /> : analytics.error && !analytics.data ? (
+      {/* Analytics: plain-language spending insights (personalization runs automatically in the background) */}
+      {analytics.loading && !analytics.data ? <LoadingSpinner label="Loading insights…" /> : analytics.error && !analytics.data ? (
         <ErrorState message={analytics.error} onRetry={analytics.reload} />
       ) : a && (
         <div className="space-y-5">
-          <MLModelCard onChanged={analytics.reload} />
-
           <Card title="Monthly comparison" subtitle="Income vs expenses across recorded months" icon={<TrendingUp className="h-5 w-5" />}>
             {(a.monthly_comparison?.length ?? 0) > 0 ? (
               <MonthlyBarChart data={a.monthly_comparison} />
@@ -125,16 +137,11 @@ export function ReportsPage() {
           </Card>
 
           <div className="grid gap-5 lg:grid-cols-2">
-            <Card title="ML spending clusters" subtitle="Grouping similar recorded transactions" icon={<PieChart className="h-5 w-5" />}>
+            <Card title="Spending patterns" subtitle="How your recorded expenses group by amount and frequency" icon={<PieChart className="h-5 w-5" />}>
               {a.clusters?.status === 'ready' ? (
                 <div className="space-y-4">
                   <div className="flex flex-wrap gap-2">
-                    <Badge tone="success">Ready · {a.clusters.sample_size} samples</Badge>
-                    {a.clusters.stale && <Badge tone="warning">Model stale — retrain</Badge>}
-                    {a.clusters.silhouette_score !== null && a.clusters.silhouette_score !== undefined && (
-                      <Badge tone="neutral">Silhouette {a.clusters.silhouette_score.toFixed(2)}</Badge>
-                    )}
-                    {a.clusters.model_version && <Badge tone="neutral">{a.clusters.model_version}</Badge>}
+                    <Badge tone="success">{a.clusters.clusters.length} spending patterns found</Badge>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {a.clusters.clusters.map((c) => (
@@ -145,37 +152,36 @@ export function ReportsPage() {
                     ))}
                   </div>
                   <ClusterScatterChart points={a.clusters.points} />
-                  <p className="text-xs leading-relaxed text-muted">{a.clusters.explanation}</p>
-                  <p className="rounded-lg bg-warning/10 px-3 py-2 text-[11px] leading-relaxed text-warning">Limitations: {a.clusters.limitations}</p>
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    Patterns are grouped from your own recorded amounts and timing — they describe past activity, not a forecast.
+                  </p>
                 </div>
               ) : (
                 <EmptyState
                   icon={<FileBarChart className="h-5 w-5" />}
-                  title="Insufficient data for clustering"
-                  description={a.clusters?.explanation || 'Record more transactions to unlock spending clusters.'}
+                  title="More expenses needed for spending patterns"
+                  description="Record more transactions to see how your spending groups together."
                 />
               )}
             </Card>
 
-            <Card title="ML best-fit spending trend" subtitle="Linear trend fitted to your recorded daily spending" icon={<TrendingUp className="h-5 w-5" />}>
-              {a.trend?.status === 'ready' ? (
+            <Card title="Daily spending direction" subtitle="How your day-to-day spending has moved" icon={<TrendingUp className="h-5 w-5" />}>
+              {a.trend?.status === 'ready' && trendSummary ? (
                 <div className="space-y-4">
                   <div className="flex flex-wrap gap-2">
-                    <Badge tone="primary">Direction: {a.trend.direction}</Badge>
-                    {a.trend.stale && <Badge tone="warning">Model stale — retrain</Badge>}
-                    <Badge tone="neutral">Slope: {a.trend.slope !== null ? a.trend.slope.toFixed(2) : '—'} ₹/day</Badge>
-                    {a.trend.r2 !== null && a.trend.r2 !== undefined && <Badge tone="neutral">R²: {a.trend.r2.toFixed(2)}</Badge>}
-                    {a.trend.adjusted_r2 !== undefined && a.trend.adjusted_r2 !== null && <Badge tone="neutral">Adjusted R²: {a.trend.adjusted_r2.toFixed(2)}</Badge>}
+                    <Badge tone={trendSummary.tone}>{trendSummary.badge}</Badge>
                   </div>
                   <TrendScatterChart points={a.trend.points} />
-                  <p className="text-xs leading-relaxed text-muted">{a.trend.explanation}</p>
-                  <p className="rounded-lg bg-warning/10 px-3 py-2 text-[11px] leading-relaxed text-warning">Limitations: {a.trend.limitations}</p>
+                  <p className="text-xs leading-relaxed text-muted">{trendSummary.text}</p>
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    Based only on your recorded history — it is not a prediction of future spending.
+                  </p>
                 </div>
               ) : (
                 <EmptyState
                   icon={<TrendingUp className="h-5 w-5" />}
-                  title="Insufficient data for trend line"
-                  description={a.trend?.explanation || 'More daily spending records are needed to fit a trend.'}
+                  title="More daily records needed"
+                  description="Record expenses across more days to see your spending direction."
                 />
               )}
             </Card>

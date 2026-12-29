@@ -144,7 +144,7 @@ def _llm_answer(english_question: str, intent: str, facts: dict[str, Any]) -> tu
     minimal = _minimal_game_facts(facts)
     system = (
         gateway.system_preamble()
-        + "You are MAYURA AI, the educational assistant for the virtual Invest & Learn stock market simulation "
+        + "You are Mayura, the educational assistant for the virtual Invest & Learn stock market simulation "
         "inside Kanjoos Pocket AI for students.\n"
         "Strict rules:\n"
         "(1) Answer in simple, friendly English, 2-5 short sentences.\n"
@@ -207,9 +207,15 @@ def _prism_decide(english_question: str) -> tuple[str, dict[str, Any], dict[str,
         guard_ans = answers.get("asks_for_advice") or {}
         probs = intent_ans.get("probabilities") or {}
         intent = intent_ans.get("choice") if intent_ans.get("type") == "choice" else None
-        if intent not in GAME_INTENT_CRITERIA:
-            raise SarvamError("invalid_response", "Prism returned an unknown intent choice.", 502)
-        advice_prob = float(guard_ans.get("noul", 0.0)) if guard_ans.get("type") == "noul" else 0.0
+        if intent not in GAME_INTENT_CRITERIA or not isinstance(probs, dict) or not probs:
+            raise SarvamError("invalid_response", "Prism returned an unknown intent choice or malformed probabilities.", 502)
+        if any(not isinstance(v, (int, float)) or v < 0 or v > 1 for v in probs.values()) or abs(sum(probs.values()) - 1.0) > 0.02:
+            raise SarvamError("invalid_response", "Prism returned out-of-range or unnormalised probabilities.", 502)
+        if guard_ans.get("type") != "noul":
+            raise SarvamError("invalid_response", "Prism response missing expected noul advice guardrail.", 502)
+        advice_prob = float(guard_ans.get("noul"))
+        if not 0.0 <= advice_prob <= 1.0:
+            raise SarvamError("invalid_response", "Prism returned an out-of-range advice probability.", 502)
         intent_info = {
             "source": "sarvam-prism",
             "predicted": intent,
@@ -227,7 +233,8 @@ def _prism_decide(english_question: str) -> tuple[str, dict[str, Any], dict[str,
         return None, {"source": "deterministic_fallback", "predicted": None, "confidence": 0.0, "error": err}, {
             "source": "deterministic_fallback",
             "asks_for_advice_probability": 0.0,
-            "blocked": False,
+            # A malformed guardrail answer must fail closed, never silently disable the check.
+            "blocked": err.get("code") == "invalid_response",
             "error": err,
         }
 
@@ -261,8 +268,8 @@ def respond(db: Session, user_id: int, message: str, language: str) -> dict[str,
         }
 
     # Node 1: Mayura translation into English
-    incoming = mayura.language_to_english(message, language)
-    english_question = incoming["translated_text"] or message
+    incoming = mayura.language_to_english(sanitized, "auto" if language != "en-IN" else "en-IN")
+    english_question = incoming["translated_text"] or sanitized
     detected = incoming.get("detected_language") or language
     if incoming.get("applied"):
         translation_in = {

@@ -696,6 +696,8 @@ export interface ChatResponse {
   detected_language: LanguageCode | string;
   intent: string;
   translation: ChatTranslation;
+  generation_source?: string;
+  generation_error?: ApiError | null;
   computed_facts: Record<string, unknown>;
   created_at: string;
 }
@@ -767,6 +769,8 @@ export interface QRPayloadResponse {
   version: number;
   expires_at: string;
   payload: string;
+  public_path?: string;
+  share_url?: string;
   qr_data_url: string;
   is_simulated: boolean;
   profile_balance: Money;
@@ -779,7 +783,7 @@ export interface QRScanResponse {
   expires_at?: string;
   is_simulated?: boolean;
   token?: string;
-  qr_token_id?: string;
+  qr_token_id?: number | string;
 }
 
 export interface PaymentLookupResponse {
@@ -799,7 +803,7 @@ export interface PaymentInitiateRequest {
   amount: Money;
   description?: string;
   idempotency_key?: string;
-  qr_token_id?: string;
+  qr_token_id?: number | string;
 }
 
 export interface PaymentInitiateResponse {
@@ -1152,7 +1156,7 @@ export interface GameChatTreeResponse {
   reply: string;
   translated_reply: string | null;
   target_language: string;
-  translation_error: string | null;
+  translation_error: Record<string, unknown> | string | null;
   options: GameChatTreeOption[];
   recommended_lesson: { id: string; title: string } | null;
   safety_note: string;

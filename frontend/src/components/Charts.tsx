@@ -20,8 +20,9 @@ import {
 import { CHART_PALETTE, colorForCategory } from '../utils/constants';
 import { formatINR } from '../utils/money';
 
-const AXIS = { fill: '#A5AEC5', fontSize: 11 };
-const GRID = '#A5AEC520';
+const AXIS = { fill: '#5D6C89', fontSize: 11 };
+const GRID = '#DCE5F3';
+const TOOLTIP_STYLE = { background: '#FFFFFF', border: '1px solid #DDE5F2', borderRadius: 10, color: '#14244A' };
 
 export interface DonutDatum {
   name: string;
@@ -63,7 +64,7 @@ export function DonutChart({
             formatter={(value: number | string) =>
               money ? formatINR(Number(value)) : String(value)
             }
-            contentStyle={{ background: '#191F38', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 10 }}
+            contentStyle={TOOLTIP_STYLE}
           />
         </PieChart>
       </ResponsiveContainer>
@@ -136,11 +137,11 @@ export function MonthlyBarChart({
           <YAxis tick={AXIS} axisLine={false} tickLine={false} tickFormatter={(v: number) => `₹${v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v}`} />
           <Tooltip
             formatter={(value: number | string, name: string) => [formatINR(Number(value)), name]}
-            contentStyle={{ background: '#191F38', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 10 }}
+            contentStyle={TOOLTIP_STYLE}
           />
-          <Legend wrapperStyle={{ fontSize: 12, color: '#A5AEC5' }} />
-          <Bar dataKey="Income" fill="#20B879" radius={[5, 5, 0, 0]} maxBarSize={24} />
-          <Bar dataKey="Expenses" fill="#FF8737" radius={[5, 5, 0, 0]} maxBarSize={24} />
+          <Legend wrapperStyle={{ fontSize: 12, color: '#5D6C89' }} />
+          <Bar dataKey="Income" fill="#12996B" radius={[5, 5, 0, 0]} maxBarSize={24} />
+          <Bar dataKey="Expenses" fill="#5B4CE6" radius={[5, 5, 0, 0]} maxBarSize={24} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -152,7 +153,7 @@ export function SimpleLineChart({
   dataKey = 'value',
   xKey = 'date',
   height = 230,
-  color = '#FF8737',
+  color = '#5B4CE6',
   label = 'Value',
   money = false,
   referenceLine,
@@ -193,10 +194,10 @@ export function SimpleLineChart({
             formatter={(value: number | string) =>
               money ? [formatINR(Number(value)), label] : [String(value), label]
             }
-            contentStyle={{ background: '#191F38', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 10 }}
+            contentStyle={TOOLTIP_STYLE}
           />
           {referenceLine !== undefined && (
-            <ReferenceLine y={referenceLine} stroke="#A5AEC5" strokeDasharray="4 4" />
+            <ReferenceLine y={referenceLine} stroke="#5D6C89" strokeDasharray="4 4" />
           )}
           <Line
             type="monotone"
@@ -230,13 +231,13 @@ export function OHLCChart({
           <XAxis dataKey="date" tick={AXIS} axisLine={false} tickLine={false} minTickGap={28} tickFormatter={(v: string) => (v?.length > 10 ? v.slice(5, 10) : v)} />
           <YAxis tick={AXIS} axisLine={false} tickLine={false} width={58} tickFormatter={(v: number) => `₹${v}`} />
           <Tooltip
-            contentStyle={{ background: '#191F38', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 10 }}
+            contentStyle={TOOLTIP_STYLE}
             formatter={(value: number | string, name: string) => [formatINR(Number(value)), name]}
           />
           <Legend wrapperStyle={{ fontSize: 12 }} />
-          <Line type="monotone" dataKey="high" name="High" stroke="#20B879" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-          <Line type="monotone" dataKey="low" name="Low" stroke="#E76C6C" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-          <Line type="monotone" dataKey="close" name="Close" stroke="#FF8737" strokeWidth={2.5} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="high" name="High" stroke="#12996B" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="low" name="Low" stroke="#D94A5E" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="close" name="Close" stroke="#5B4CE6" strokeWidth={2.5} dot={false} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -271,13 +272,13 @@ export function TrendScatterChart({
             formatter={(value: number | string, name: string) =>
               name === 'Spent' ? [formatINR(Number(value)), name] : [String(value), name]
             }
-            contentStyle={{ background: '#191F38', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 10 }}
+            contentStyle={TOOLTIP_STYLE}
           />
-          <Scatter name="Spent" data={data} fill="#FFAA63" />
+          <Scatter name="Spent" data={data} fill="#7B5CFA" />
           {line.length === 2 && (
             <ReferenceLine
               segment={[{ x: line[0].x, y: line[0].y }, { x: line[1].x, y: line[1].y }]}
-              stroke="#FF8737"
+              stroke="#5B4CE6"
               strokeWidth={2.5}
               ifOverflow="extendDomain"
             />
@@ -311,13 +312,13 @@ export function ClusterScatterChart({
             formatter={(value: number | string, name: string) =>
               name === 'Amount' ? [formatINR(Number(value)), name] : [String(value), name]
             }
-            contentStyle={{ background: '#191F38', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 10 }}
+            contentStyle={TOOLTIP_STYLE}
           />
           <Legend wrapperStyle={{ fontSize: 12 }} />
           {groups.map((group, index) => (
             <Scatter
               key={group}
-              name={group}
+              name={`Pattern ${String.fromCharCode(65 + index)}`}
               data={plotted.filter((p) => String(p.cluster) === group).map((p) => ({ ...p, amount: Number(p.amount) }))}
               fill={CHART_PALETTE[index % CHART_PALETTE.length]}
             />

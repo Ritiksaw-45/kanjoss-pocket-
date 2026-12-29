@@ -97,6 +97,29 @@ SAFETY_NOTE = (
     "reflect delayed market data. No returns are guaranteed."
 )
 
+_OPTION_TRANSLATIONS: dict[tuple[str, str], str] = {}
+
+
+def _translate_options(options: list[dict[str, Any]], target_language: str) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Localize guided option labels with Mayura; keep English labels if translation fails."""
+    if target_language == "en-IN" or not options:
+        return options, None
+    out: list[dict[str, Any]] = []
+    error = None
+    for opt in options:
+        label = str(opt.get("label") or "")
+        key = (target_language, label)
+        if key not in _OPTION_TRANSLATIONS:
+            tr = mayura.english_to_language(label, target_language)
+            if tr.get("applied") and tr.get("translated_text"):
+                _OPTION_TRANSLATIONS[key] = tr["translated_text"]
+            else:
+                error = error or tr.get("error")
+        out.append({**opt, "label": _OPTION_TRANSLATIONS.get(key, label)})
+    if len(_OPTION_TRANSLATIONS) > 500:
+        _OPTION_TRANSLATIONS.clear()
+    return out, error
+
 
 def answer_game_chat(
     message: str,
@@ -115,6 +138,7 @@ def answer_game_chat(
             tr = mayura.english_to_language(reply_en, target_language)
             translated = tr.get("translated_text") if tr.get("applied") else None
             translation_error = tr.get("error")
+        options, option_error = _translate_options(node.get("options", []), target_language)
         return {
             "mode": "decision_tree",
             "node_id": node_id,
@@ -122,8 +146,8 @@ def answer_game_chat(
             "reply": reply_en,
             "translated_reply": translated,
             "target_language": target_language,
-            "translation_error": translation_error,
-            "options": node.get("options", []),
+            "translation_error": translation_error or option_error,
+            "options": options,
             "recommended_lesson": node.get("recommended_lesson"),
             "prism_source": "decision_tree",
             "safety_note": SAFETY_NOTE,
@@ -132,7 +156,7 @@ def answer_game_chat(
     # 2. Free-form question (optionally translate input to English via Mayura)
     text_en = message.strip()
     if target_language != "en-IN" and text_en:
-        in_tr = mayura.language_to_english(text_en, target_language)
+        in_tr = mayura.language_to_english(text_en, "auto" if target_language != "en-IN" else "en-IN")
         if in_tr.get("applied") and in_tr.get("translated_text"):
             text_en = in_tr["translated_text"]
 

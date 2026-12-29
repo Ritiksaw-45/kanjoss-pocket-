@@ -360,3 +360,30 @@ def test_production_configuration_rejects_mock_sms_and_requires_secret(monkeypat
     )
     assert prod.mock_auth_providers is False
     assert prod.cookie_access_minutes == 15
+
+
+def test_post_otp_unknown_or_existing_phone_gives_actionable_guidance(client, db_session):
+    """Pre-OTP responses stay non-enumerating; after valid OTP, guide to the right mode."""
+    # Wrong code keeps the generic message (no information leak).
+    ch = _request_otp(client, "9000000001", purpose="login")
+    wrong = client.post("/api/auth/phone/verify", json={
+        "challenge_ref": ch["challenge_ref"],
+        "code": "000000" if ch["dev_otp"] != "000000" else "111111",
+    })
+    assert wrong.status_code == 401
+    assert wrong.json()["detail"] == "Invalid or expired verification code"
+
+    # Valid OTP on login with an unregistered number guides to registration.
+    ch = _request_otp(client, "9000000001", purpose="login")
+    unknown = _verify_otp(client, ch)
+    assert unknown.status_code == 401
+    assert unknown.json()["detail"]["code"] == "phone_not_registered"
+
+    # Now register that number, then a valid OTP on the register tab guides to login.
+    _register_phone(client, "9000000001", name="New User")
+    assert client.post("/api/auth/logout").status_code == 200
+    ch = _request_otp(client, "9000000001", purpose="register")
+    existing = _verify_otp(client, ch, name="New User")
+    assert existing.status_code == 401
+    assert existing.json()["detail"]["code"] == "phone_already_registered"
+    assert len(db_session.scalars(select(UserPhoneNumber)).all()) == 1

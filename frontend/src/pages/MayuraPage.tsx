@@ -8,6 +8,7 @@ import { describeApiError, errorMessage, formatDateTime } from '../utils/money';
 import { Badge, LoadingSpinner } from '../components/Feedback';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
+import { KanjoosMascot } from '../components/KanjoosMascot';
 import { ChatComposer, ChatMessages, TranslationBadge } from '../components/MayuraChatParts';
 
 export function MayuraPage() {
@@ -39,11 +40,14 @@ export function MayuraPage() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">Mayura AI Assistant</h1>
-          <p className="mt-1 text-sm text-muted">
-            Ask anything about your money in {languageLabel(language)} — answers use your real tracked data and show translation status.
-          </p>
+        <div className="flex items-center gap-3">
+          <KanjoosMascot size="sm" mood={chat.sending ? 'thinking' : 'happy'} />
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-ink">Mayura AI Assistant</h1>
+            <p className="mt-1 text-sm text-muted">
+              Ask anything about your money in {languageLabel(language)} — answers use your real tracked data and show translation status.
+            </p>
+          </div>
         </div>
         <Button size="sm" variant="secondary" leftIcon={<MessageSquarePlus className="h-4 w-4" />} onClick={chat.newConversation}>
           New conversation
@@ -84,19 +88,22 @@ export function MayuraPage() {
           title="Ask Anything"
           subtitle={`Speaking ${languageLabel(language)} · responses grounded in your notebook`}
           icon={<Bot className="h-5 w-5" />}
-          action={<TranslationBadge translation={chat.translation} />}
+          action={<TranslationBadge translation={chat.translation} generationError={chat.generationError} />}
         >
           {chat.loadingHistory ? (
             <LoadingSpinner label="Loading conversation…" />
           ) : (
             <div className="space-y-4">
-              {chat.translation && (
+              {(chat.translation || chat.generationError) && (
                 <div className="flex flex-wrap gap-2 rounded-xl bg-surface/60 px-3 py-2 text-[11px] text-muted">
-                  <Badge tone="neutral">Language: {chat.translation.direction || language}</Badge>
-                  {chat.translation.model && <Badge tone="neutral">Model: {chat.translation.model}</Badge>}
-                  {chat.translation.applied && <Badge tone="success">Translation applied</Badge>}
-                  {describeApiError(chat.translation.error) && (
-                    <Badge tone="warning">Translation warning: {describeApiError(chat.translation.error)}</Badge>
+                  {chat.translation?.direction && <Badge tone="neutral">Language: {chat.translation.direction}</Badge>}
+                  {chat.translation?.model && <Badge tone="neutral">Model: {chat.translation.model}</Badge>}
+                  {chat.translation?.applied && <Badge tone="success">Translation applied</Badge>}
+                  {describeApiError(chat.translation?.error) && (
+                    <Badge tone="warning">Translation warning: {describeApiError(chat.translation?.error)}</Badge>
+                  )}
+                  {describeApiError(chat.generationError) && (
+                    <Badge tone="warning">Response note: {describeApiError(chat.generationError)}</Badge>
                   )}
                 </div>
               )}

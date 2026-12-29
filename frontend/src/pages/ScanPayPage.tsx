@@ -13,6 +13,7 @@ import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input, Textarea } from '../components/FormFields';
 import { Badge } from '../components/Feedback';
+import { KanjoosMascot } from '../components/KanjoosMascot';
 
 const amountSchema = z.object({
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid amount (e.g. 150.00)'),
@@ -38,8 +39,10 @@ function reasonMessage(reason?: string): string {
   switch ((reason || '').toLowerCase()) {
     case 'expired': return 'This QR has expired. Ask the receiver to regenerate their QR.';
     case 'revoked': return 'This QR was revoked by the receiver. Ask them to share a fresh QR.';
+    case 'invalid_format':
     case 'invalid_signature':
     case 'invalid': return 'This QR is not a valid Kanjoos payment QR.';
+    case 'unknown_token':
     case 'not_found': return 'No matching receiver was found for this QR.';
     case 'self_payment': return 'You cannot pay your own QR.';
     default: return reason ? `QR could not be used: ${reason}` : 'QR could not be validated.';
@@ -57,7 +60,6 @@ export function ScanPayPage() {
   const [step, setStep] = useState<FlowStep>('scan');
   const [scanState, setScanState] = useState<ScanState>({ kind: 'idle' });
   const [manualPayload, setManualPayload] = useState('');
-  const [deepLinkReceiverId, setDeepLinkReceiverId] = useState<string | null>(null);
   const [lookupResult, setLookupResult] = useState<PaymentLookupResponse | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookupBusy, setLookupBusy] = useState(false);
@@ -92,15 +94,8 @@ export function ScanPayPage() {
   const receiver = useMemo(() => {
     if (scanState.kind === 'valid') return scanState.scan.receiver ?? null;
     if (lookupResult?.found && lookupResult.user) return lookupResult.user;
-    if (deepLinkReceiverId) {
-      return {
-        id: deepLinkReceiverId,
-        full_name: `Receiver #${deepLinkReceiverId}`,
-        verified_phone_masked: 'Verify with QR or phone lookup',
-      };
-    }
     return null;
-  }, [scanState, lookupResult, deepLinkReceiverId]);
+  }, [scanState, lookupResult]);
 
   const stopCamera = useCallback(async () => {
     const scanner = scannerRef.current;
@@ -146,18 +141,15 @@ export function ScanPayPage() {
     }
   }, [scanState.kind, showToast]);
 
-  // Deep-link support: ?payload= or ?to=
+  // Deep-link support: ?payload= (public /pay/{token} URL or app scheme) or ?token=
   useEffect(() => {
-    const payloadParam = params.get('payload');
-    const toParam = params.get('to');
+    const payloadParam = params.get('payload') || (() => {
+      const token = params.get('token');
+      return token ? `${window.location.origin}/pay/${encodeURIComponent(token)}` : null;
+    })();
     if (payloadParam) {
       setManualPayload(payloadParam);
       void validatePayload(payloadParam);
-      return;
-    }
-    if (toParam) {
-      setDeepLinkReceiverId(toParam);
-      setStep('amount');
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -254,7 +246,7 @@ export function ScanPayPage() {
         amount: values.amount,
         description: values.description?.trim() || undefined,
         idempotency_key: idempotencyKey,
-        qr_token_id: scanState.kind === 'valid' ? scanState.scan.qr_token_id ?? scanState.scan.token : undefined,
+        qr_token_id: scanState.kind === 'valid' ? scanState.scan.qr_token_id : undefined,
       });
       setInitiate(res);
       setStep('confirm');
@@ -286,7 +278,6 @@ export function ScanPayPage() {
     setScanState({ kind: 'idle' });
     setManualPayload('');
     lastScannedRef.current = '';
-    setDeepLinkReceiverId(null);
     setLookupResult(null);
     setLookupError(null);
     setInitiate(null);
@@ -299,9 +290,12 @@ export function ScanPayPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">Scan &amp; Pay</h1>
-          <p className="mt-1 text-sm text-muted">Scan a Kanjoos QR or find a user by phone. Review receiver and amount before confirming.</p>
+        <div className="flex items-center gap-3">
+          <KanjoosMascot size="sm" mood="saving" />
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-ink">Scan &amp; Pay</h1>
+            <p className="mt-1 text-sm text-muted">Scan a Kanjoos QR or find a user by phone. Review receiver and amount before confirming.</p>
+          </div>
         </div>
         <Badge tone="warning">SIMULATED PAYMENTS</Badge>
       </div>

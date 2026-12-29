@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, hasSession } from '../services/api';
 import type { LanguageCode } from '../types';
-import { LANGUAGE_STORAGE_KEY } from '../utils/constants';
+import { LANGUAGES, LANGUAGE_STORAGE_KEY } from '../utils/constants';
+
+const VALID_LANGUAGES = new Set<string>(LANGUAGES.map((l) => l.code));
 
 interface LanguageContextValue {
   language: LanguageCode;
@@ -13,7 +15,7 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 function storedLanguage(): LanguageCode {
   try {
     const raw = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (raw) return raw as LanguageCode;
+    if (raw && VALID_LANGUAGES.has(raw)) return raw as LanguageCode;
   } catch {
     // ignore
   }
@@ -29,7 +31,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     api
       .getSettings()
       .then((settings) => {
-        if (!active || !settings?.language) return;
+        if (!active || !settings?.language || !VALID_LANGUAGES.has(settings.language)) return;
         setLanguageState(settings.language);
         try {
           localStorage.setItem(LANGUAGE_STORAGE_KEY, settings.language);

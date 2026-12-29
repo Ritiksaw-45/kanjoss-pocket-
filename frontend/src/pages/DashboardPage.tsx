@@ -31,6 +31,8 @@ import { ProgressBar } from '../components/ProgressBar';
 import { CategoryDonutWithLegend } from '../components/Charts';
 import { ChatComposer, ChatMessages, TranslationBadge } from '../components/MayuraChatParts';
 import { BudgetModal } from '../components/BudgetModal';
+import { KanjoosMascot } from '../components/KanjoosMascot';
+import { PremiumWalletCard } from '../components/PremiumWalletCard';
 
 function DemoBanner({ onReset }: { onReset: () => Promise<void> }) {
   const [resetting, setResetting] = useState(false);
@@ -93,11 +95,14 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">Your Money Notebook</h1>
-          <p className="mt-1 text-sm text-muted">
-            Hello{user?.name ? `, ${user.name}` : ''} — a clear view of what you have, what is planned, and what is left.
-          </p>
+        <div className="flex items-center gap-3">
+          <KanjoosMascot size="sm" mood={user?.is_demo ? 'happy' : 'saving'} />
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-ink">Your Money Notebook</h1>
+            <p className="mt-1 text-sm text-muted">
+              Hello{user?.name ? `, ${user.name}` : ''} — a clear view of what you have, what is planned, and what is left.
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/remaining-money">
@@ -133,20 +138,12 @@ export function DashboardPage() {
           action={<Link to="/wallet" className="text-xs font-medium text-primary hover:underline">View Wallet →</Link>}
         >
           <div className="space-y-4">
-            <div>
-              <p className="text-xs text-muted">Current tracked balance</p>
-              <p className="mt-1 text-3xl font-bold tabular tracking-tight text-ink">{formatINR(wallet.balance)}</p>
-            </div>
-            <div className="grid grid-cols-2 gap-3 rounded-xl bg-surface/70 p-3">
-              <div>
-                <p className="text-[11px] text-muted">Total income</p>
-                <p className="mt-0.5 text-sm font-semibold tabular text-success">+{formatINR(wallet.total_income)}</p>
-              </div>
-              <div>
-                <p className="text-[11px] text-muted">Total expenses</p>
-                <p className="mt-0.5 text-sm font-semibold tabular text-error">−{formatINR(wallet.total_expenses)}</p>
-              </div>
-            </div>
+            <PremiumWalletCard
+              balance={wallet.balance}
+              totalIncome={wallet.total_income}
+              totalExpenses={wallet.total_expenses}
+              holder={user?.name}
+            />
             <div>
               <p className="mb-2 text-xs font-medium text-muted">Recent transactions</p>
               {wallet.recent_transactions && wallet.recent_transactions.length > 0 ? (

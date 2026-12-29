@@ -280,13 +280,27 @@ function buildHeaders(options: RequestOptions): Headers {
   return headers;
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 65_000;
+
 function fetchOnce(path: string, options: RequestOptions): Promise<Response> {
+  let controller: AbortController | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  if (typeof AbortController !== 'undefined') {
+    controller = new AbortController();
+    if (options.signal) {
+      if (options.signal.aborted) controller.abort();
+      else options.signal.addEventListener('abort', () => controller?.abort(), { once: true });
+    }
+    timer = setTimeout(() => controller?.abort(), DEFAULT_REQUEST_TIMEOUT_MS);
+  }
   return fetch(`${API_BASE_URL}${path}`, {
     method: options.method ?? 'GET',
     headers: buildHeaders(options),
     credentials: 'include',
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    signal: options.signal,
+    signal: controller?.signal ?? options.signal,
+  }).finally(() => {
+    if (timer !== null) clearTimeout(timer);
   });
 }
 
@@ -519,8 +533,17 @@ export const api = {
 
   /* ---------------- QR / P2P Payments (simulated) ---------------- */
   getPaymentProfile: () => request<PaymentMeResponse>('/api/payments/me'),
-  getMyQR: () => request<QRPayloadResponse>('/api/payments/qr/me'),
-  generateMyQR: () => request<QRPayloadResponse>('/api/payments/qr/generate', { method: 'POST', body: {} }),
+  getMyQR: () =>
+    request<QRPayloadResponse>(
+      `/api/payments/qr/me${qs({ origin: typeof window !== 'undefined' ? window.location.origin : undefined })}`,
+    ),
+  generateMyQR: () =>
+    request<QRPayloadResponse>(
+      `/api/payments/qr/generate${qs({ origin: typeof window !== 'undefined' ? window.location.origin : undefined })}`,
+      { method: 'POST', body: {} },
+    ),
+  resolvePublicQR: (token: string) =>
+    request<QRScanResponse>(`/api/payments/qr/resolve/${encodeURIComponent(token)}`),
   revokeMyQR: () => request<{ revoked: boolean }>('/api/payments/qr/revoke', { method: 'POST', body: {} }),
   scanQR: (body: { qr_payload: string }) =>
     request<QRScanResponse>('/api/payments/qr/scan', { method: 'POST', body }),

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.ai import prism
 from app.api.deps import ensure_owner, log_action
-from app.core.rate_limit import rate_limit
+from app.core.rate_limit import ai_rate_limit, rate_limit
 from app.core.security import get_current_user
 from app.database import get_db
 from app.financial.engine import pct, q2, remaining_money
@@ -498,7 +498,7 @@ def submit_alchemy_quiz(
     }
 
 
-@router.post("/chat")
+@router.post("/chat", dependencies=[Depends(ai_rate_limit)])
 def game_chat(
     payload: GameChatRequest,
     current_user: User = Depends(get_current_user),

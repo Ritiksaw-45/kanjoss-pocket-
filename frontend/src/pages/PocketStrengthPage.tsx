@@ -119,7 +119,7 @@ export function PocketStrengthPage() {
           <SimpleLineChart
             data={data.history.map((h) => ({ date: h.date, value: h.score }))}
             label="Pocket Strength"
-            color="#20B879"
+            color="#5B4CE6"
             referenceLine={70}
             height={240}
           />

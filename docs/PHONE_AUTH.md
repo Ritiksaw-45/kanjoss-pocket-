@@ -31,14 +31,14 @@ Phone number + OTP is the **default** registration and login path. `users.public
 ### Ported Invest & Learn content
 - Expanded 20-symbol NSE/BSE universe with delayed/historical quotes (`as_of`, `is_sample`, `data_error`), `/api/game/market/search` and `/api/game/market/quote`, structured Alchemy curriculum with level unlocks and quizzes (`/api/game/alchemy`), guided decision-tree assistant (`POST /api/game/chat` with `node_id`), plan-aware `/api/game/portfolio`, `/api/game/portfolio/keep-existing`, `/api/game/portfolio/reset`, `/api/game/trades`, and `/api/game/watchlist?as_items=true`. Migration `d0e1f2a3b4c5` adds 5 virtual portfolio tables plus PostgreSQL RLS policies.
 
-## Verification performed (2026-12-28)
+## Verification performed (2026-12-28, refreshed 2026-12-29)
 
 | Check | Result |
 |---|---|
-| `python -m pytest -q` (backend) | **74 passed**, including `tests/test_phone_first_auth.py` (10 tests: public_id/wallet preservation, PII masking, OTP single-use/purpose binding/attempt cap/resend cooldown, request caps and audit redaction, non-enumerating recovery, restricted session blocked until step-up, TOTP step-up, phone-change step-up/recycled-number/session revocation, refresh rotation/reuse detection/logout-all, cookie CSRF, production config), `tests/test_invest_learn_port.py` (7 tests), and prior hardening suites |
+| `python -m pytest -q` (backend) | **84 passed**, including `tests/test_phone_first_auth.py` (10 tests: public_id/wallet preservation, PII masking, OTP single-use/purpose binding/attempt cap/resend cooldown, request caps and audit redaction, non-enumerating recovery, restricted session blocked until step-up, TOTP step-up, phone-change step-up/recycled-number/session revocation, refresh rotation/reuse detection/logout-all, cookie CSRF, production config), `tests/test_invest_learn_port.py` (7 tests), `tests/test_qr_payments.py` (8 tests), `tests/test_mayura_prism_quality.py` (7 tests), and prior hardening suites |
 | `alembic upgrade head` on root `kanjoos.db` | `b8c9d0e1f2a3` → `c9d0e1f2a4b5` → `d0e1f2a3b4c5` (single head; upgrade/downgrade/upgrade also verified on SQLite) |
 | `npm run build` | 0 TypeScript errors, Vite build succeeded |
-| `npm test -- --run` (frontend) | **12 files / 44 tests passed**, including `InvestLearnPage.test.tsx` (Alchemy quiz + guided decision tree) and `PhoneSecuritySection.test.tsx` |
+| `npm test -- --run` (frontend) | **14 files / 53 tests passed**, including `InvestLearnPage.test.tsx` (Alchemy quiz + guided decision tree), `PhoneSecuritySection.test.tsx`, QR/Reports/AppLayout/KanjoosMascot tests |
 | Live `uvicorn` HTTP checks | Phone register → cookie+CSRF session, `/api/game/alchemy`, `/api/game/trades`, `/api/game/watchlist`, `/api/game/market/search`, `/api/game/market/quote`, `/api/game/portfolio`, `POST /api/game/chat` (decision tree), and `/api/auth/security/overview` all `200` |
 | `verify_game_live.py` | **22/22 passed** (updated for 20-symbol universe; graceful `is_sample` fallback labelled when Yahoo fails for one symbol) |
 | `verify_13_scenarios.py` | **13/13 passed** |

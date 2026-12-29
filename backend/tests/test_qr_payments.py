@@ -415,3 +415,98 @@ def test_user_isolation_and_demo_reset(client, db_session, register):
     assert len(DEMO_QR_ACCOUNTS) == 2
     assert balances[a_id] == "5000.00"
     assert balances[b_id] == "2000.00"
+
+
+def _register_phone_user(client, phone_number, name):
+    ch = client.post("/api/auth/phone/request-otp", json={
+        "phone_number": phone_number, "purpose": "register", "country_code": "+91",
+    })
+    assert ch.status_code == 200, ch.text
+    challenge = ch.json()
+    res = client.post("/api/auth/phone/verify", json={
+        "challenge_ref": challenge["challenge_ref"], "code": challenge["dev_otp"],
+        "name": name, "accept_terms": True, "accept_privacy": True,
+    })
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_public_qr_link_resolution_and_phone_to_phone_simulated_transfer(client, db_session, monkeypatch):
+    monkeypatch.delenv("PUBLIC_APP_URL", raising=False)
+    monkeypatch.delenv("QR_TOKEN_TTL_HOURS", raising=False)
+    from app.core.config import get_settings
+    get_settings.cache_clear()
+    try:
+        alice = _register_phone_user(client, "9811111111", "Alice Phone")
+        client.cookies.clear()
+        ha = {"Authorization": f"Bearer {alice['access_token']}"}
+
+        # Stable per-user QR, WhatsApp-shareable URL, no sensitive data encoded.
+        first = client.get("/api/payments/qr/me", params={"origin": "https://wallet.example"}, headers=ha).json()
+        second = client.get("/api/payments/qr/me", params={"origin": "https://wallet.example"}, headers=ha).json()
+        assert first["token"] == second["token"]
+        assert first["share_url"] == f"https://wallet.example/pay/{first['token']}"
+        assert first["public_path"] == f"/pay/{first['token']}"
+        assert first["payload"] == f"kanjoos-pocket-ai://v1/pay?token={first['token']}"
+        assert first["qr_data_url"].startswith("data:image/png;base64,")
+        assert "9811111111" not in first["share_url"] and "alice@example" not in first["share_url"]
+
+        # Logged-out resolution works from a fresh anonymous client (direct URL / refresh).
+        from fastapi.testclient import TestClient
+        anon = TestClient(client.app)
+        resolved = anon.get(f"/api/payments/qr/resolve/{first['token']}")
+        assert resolved.status_code == 200, resolved.text
+        body = resolved.json()
+        assert body["valid"] is True and body["is_simulated"] is True
+        assert body["receiver"]["full_name"] == "Alice Phone"
+        assert body["receiver"]["verified_phone_masked"] == "+91******1111"
+        assert "9811111111" not in str(body)
+        assert anon.get("/api/payments/qr/resolve/not-a-real-token!").json()["reason"] == "invalid_format"
+
+        # Register and authenticate Bob as sender.
+        client.post("/api/auth/logout")
+        bob = _register_phone_user(client, "9822222222", "Bob Phone")
+        client.cookies.clear()
+        hb = {"Authorization": f"Bearer {bob['access_token']}"}
+
+        # Phone lookup works for OTP-verified phone-first accounts with no prior payment activity.
+        found = client.post("/api/payments/lookup-user", json={"phone_number": "9811111111"}, headers=hb).json()
+        assert found["found"] is True and found["user"]["full_name"] == "Alice Phone"
+        assert client.post("/api/payments/lookup-user", json={"phone_number": "9833333333"}, headers=hb).json() == {"found": False}
+
+        # Scan the QR URL (as encoded in the image) and get a numeric qr_token_id.
+        scan = client.post("/api/payments/qr/scan", json={"qr_payload": first["share_url"]}, headers=hb).json()
+        assert scan["valid"] is True and scan["qr_token_id"]
+        assert client.post("/api/payments/qr/scan", json={"qr_payload": first["share_url"]}, headers=ha).json()["reason"] == "self_payment"
+
+        # Fund Bob's virtual wallet, then send Alice a simulated payment with explicit confirmation.
+        from app.services.qr_payments import get_or_create_profile
+        get_or_create_profile(db_session, bob["user"]["id"], initial_balance="1000.00")
+        db_session.commit()
+
+        init = client.post("/api/payments/initiate", json={
+            "receiver_id": alice["user"]["id"], "amount": "250.00", "description": "Chai",
+            "qr_token_id": scan["qr_token_id"], "idempotency_key": "phone-a-to-b-250",
+        }, headers=hb)
+        assert init.status_code == 200, init.text
+        pending = init.json()
+        assert pending["status"] == "pending" and pending["requires_confirmation"] is True
+        confirm = client.post("/api/payments/confirm", json={
+            "transaction_id": pending["transaction_id"], "idempotency_key": "phone-confirm-250",
+        }, headers=hb)
+        assert confirm.status_code == 200, confirm.text
+        assert confirm.json()["sender_balance_after"] == "750.00"
+        assert confirm.json()["receiver_balance_after"] == "250.00"
+        assert confirm.json()["receipt"]["mode"] == "simulated"
+
+        assert client.get("/api/payments/history", headers=hb).json()["items"][0]["direction"] == "sent"
+        client.post("/api/auth/logout")
+        ch = client.post("/api/auth/phone/request-otp", json={"phone_number": "9811111111", "purpose": "login"})
+        assert client.post("/api/auth/phone/verify", json={
+            "challenge_ref": ch.json()["challenge_ref"], "code": ch.json()["dev_otp"],
+        }).status_code == 200
+        alice_hist = client.get("/api/payments/history").json()
+        assert alice_hist["total"] == 1 and alice_hist["items"][0]["direction"] == "received"
+        assert client.get("/api/payments/me").json()["virtual_balance"] == "250.00"
+    finally:
+        get_settings.cache_clear()

@@ -12,6 +12,7 @@ The assistant NEVER invents balances or transactions.
 """
 
 import json
+import time
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -54,13 +55,14 @@ CONCEPTS: list[tuple[tuple[str, ...], str]] = [
 
 FEATURE_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
     ("wallet_balance", ("how much money do i have", "my balance", "wallet balance", "kitna paise", "kitne paise", "paisa kitna", "how much do i have", "मेरे पास कितने पैसे")),
-    ("remaining_budget", ("remaining this month", "left this month", "remaining budget", "month left", "abhi kitna bacha", "कितना बचा", "उरलेले")),
-    ("expenses_breakdown", ("where did", "most of my money", "spending graph", "category", "breakdown", "kharch", "खर्च", "खर्चाचा")),
+    ("remaining_budget", ("remaining this month", "left this month", "remaining budget", "budget left", "month left", "abhi kitna bacha", "कितना बचा", "उरलेले")),
+    ("expenses_breakdown", ("where did", "most of my money", "spending graph", "spending breakdown", "category breakdown", "by category", "kharch", "खर्च", "खर्चाचा")),
     ("upcoming_payments", ("upcoming", "due", "planned payment", "payment", "fees", "bill", "बिल", "भरणे")),
-    ("pocket_strength", ("pocket strength", "score", "financial health", "indicator", "स्कोर")),
-    ("planning_advice", ("plan", "daily allowance", "how should i spend", "remaining money", "suggest", "योजना")),
-    ("savings_goals", ("savings goal", "goal", "saved", "बचत", "सavings")),
+    ("pocket_strength", ("pocket strength", "my score", "financial health", "indicator", "स्कोर")),
+    ("planning_advice", ("plan my", "how should i spend", "daily allowance", "remaining money", "how to budget", "योजना")),
+    ("savings_goals", ("savings goal", "my goal", "total saved", "how much have i saved", "बचत")),
 ]
+CONCEPT_MARKERS = ("what is", "what are", "explain", "define", "meaning of", "tell me about", "kya hai", "काय आहे", "क्या है")
 
 SUGGESTED_QUESTIONS = [
     "How much money do I have?",
@@ -76,18 +78,30 @@ SUGGESTED_QUESTIONS = [
 
 def detect_intent(text: str, allow_prism: bool = True) -> str:
     lowered = text.lower().strip()
-    for phrases, _explanation in CONCEPTS:
-        if any(p in lowered for p in phrases):
-            return "financial_concept"
-    for intent, phrases in FEATURE_PATTERNS:
-        if any(p in lowered for p in phrases):
-            return intent
+    concept_ask = any(marker in lowered for marker in CONCEPT_MARKERS)
+    concept_match = any(any(p in lowered for p in phrases) for phrases, _ in CONCEPTS)
+    feature_match = next(
+        (intent for intent, phrases in FEATURE_PATTERNS if any(p in lowered for p in phrases)),
+        None,
+    )
+    # "What is a credit score?" is conceptual; "How do I plan my budget?" asks about the user's data.
+    if concept_match and (concept_ask or feature_match is None):
+        return "financial_concept"
+    if feature_match:
+        return feature_match
+    if concept_match:
+        return "financial_concept"
     if any(word in lowered for word in ("hello", "hi ", "hey", "namaste", "नमस्ते", "help")):
         return "other"
     if allow_prism and get_settings().sarvam_configured and len(lowered) > 25:
         result = prism.classify("intent", text=text[:1000])
-        if result["source"] == "sarvam-prism" and not result["requires_confirmation"] and result["predicted"]:
-            return result["predicted"]
+        predicted = result.get("predicted")
+        if (
+            result["source"] == "sarvam-prism"
+            and not result["requires_confirmation"]
+            and predicted in prism.INTENT_CRITERIA
+        ):
+            return predicted
     return "other"
 
 
@@ -101,13 +115,14 @@ def gather_facts(db: Session, user_id: int, intent: str) -> dict[str, Any]:
         facts["remaining_money"] = remaining_money(db, user_id)
     if intent in ("expenses_breakdown", "pocket_strength", "other"):
         facts["spending_analytics"] = spending_analytics(db, user_id)
-    if intent in ("upcoming_payments", "pocket_strength", "other"):
+    if intent in ("remaining_budget", "upcoming_payments", "pocket_strength", "other"):
         facts["payments"] = payments
     if intent in ("pocket_strength", "other"):
+        strength = pocket_strength(db, user_id)
         facts["pocket_strength"] = {
-            "score": pocket_strength(db, user_id)["score"],
-            "grade": pocket_strength(db, user_id)["grade"],
-            "insights": pocket_strength(db, user_id)["insights"],
+            "score": strength["score"],
+            "grade": strength["grade"],
+            "insights": strength["insights"],
         }
     if intent in ("savings_goals", "other"):
         facts["savings"] = savings_summary(db, user_id)
@@ -135,7 +150,8 @@ def deterministic_answer(intent: str, facts: dict[str, Any], question: str) -> s
             f"Your {budget['period']} budget is ₹{budget['limit']}, you have spent ₹{budget['spent']}, "
             f"so ₹{budget['remaining']} of the budget remains ({budget['utilization_pct']}% used). "
             f"Your tracked wallet balance is ₹{wallet['balance']} — a separate number — and "
-            f"₹{facts.get('payments', {}).get('unpaid_total', '0.00')} is reserved for unpaid planned payments."
+            f"₹{facts.get('remaining_money', {}).get('unpaid_planned_payments', facts.get('payments', {}).get('unpaid_total', '0.00'))} "
+            "is reserved for unpaid planned payments."
         )
     if intent == "expenses_breakdown":
         analytics = facts.get("spending_analytics") or {"by_category": [], "total_expenses": None}
@@ -205,7 +221,7 @@ def llm_answer(
     minimal = gateway.minimal_facts(intent, facts)
     system = (
         gateway.system_preamble()
-        + "You are MAYURA AI, a friendly financial-literacy assistant inside Kanjoos Pocket AI for students.\n"
+        + "You are Mayura, a friendly financial-literacy assistant inside Kanjoos Pocket AI for students.\n"
         "Rules: (1) Use ONLY the verified user facts provided as JSON to answer personal money questions. "
         "Never invent, estimate, or guess balances, transactions, or payments. If a fact is missing, say so.\n"
         "(2) Clearly distinguish tracked wallet balance from remaining budget.\n"
@@ -263,9 +279,16 @@ def respond(db: Session, user_id: int, message: str, language: str) -> dict[str,
             "computed_facts": {},
         }
 
-    # Step 2: translate source -> English
-    incoming = mayura.language_to_english(message, language)
-    english_question = incoming["translated_text"] or message
+    settings = get_settings()
+    started = time.monotonic()
+
+    def within_budget() -> bool:
+        return time.monotonic() - started < settings.sarvam_total_budget_seconds
+
+    # Step 2: auto-detect the actual input language -> English (Mayura mayura:v1).
+    # Using "auto" avoids mistranslation when the typed language differs from the UI selection.
+    incoming = mayura.language_to_english(sanitized, "auto" if language != "en-IN" else "en-IN")
+    english_question = incoming["translated_text"] or sanitized
     detected = incoming.get("detected_language") or language
     if incoming.get("applied"):
         translation_in = {
@@ -274,40 +297,58 @@ def respond(db: Session, user_id: int, message: str, language: str) -> dict[str,
             "model": incoming.get("model"),
             "error": incoming.get("error"),
         }
-    elif incoming.get("error"):
-        translation_in = {"applied": False, "direction": f"{language} → en-IN", "model": None, "error": incoming["error"]}
+    elif incoming.get("error") or language != "en-IN":
+        translation_in = {
+            "applied": False,
+            "direction": f"{detected} → en-IN",
+            "model": None,
+            "error": incoming.get("error") or {"code": "translation_skipped", "message": "No translation was needed."},
+        }
 
     # Step 3–4: intent + real DB facts
-    intent = detect_intent(english_question)
+    intent = detect_intent(english_question, allow_prism=within_budget())
     facts = gather_facts(db, user_id, intent)
 
     # Step 5: explanation (minimal facts only, validated output)
-    english_answer, gen_error = llm_answer(english_question, facts, intent=intent)
+    if within_budget():
+        english_answer, gen_error = llm_answer(english_question, facts, intent=intent)
+    else:
+        english_answer, gen_error = None, {
+            "code": "timeout_budget", "message": "AI response budget exceeded; showing a grounded local explanation."
+        }
     generation_source = "sarvam_chat" if english_answer else "deterministic_grounded"
     if gen_error and gen_error.get("code") == "output_guardrail":
         generation_source = "output_guardrail_fallback"
     if not english_answer:
         english_answer = deterministic_answer(intent, facts, english_question)
 
-    # Step 6: translate answer -> user's language
+    # Step 6: translate answer -> user's selected language
     final_answer = english_answer
     if language != "en-IN":
-        outgoing = mayura.english_to_language(english_answer, language)
-        if outgoing["translated_text"]:
-            final_answer = outgoing["translated_text"]
-            translation_out = {
-                "applied": True,
-                "direction": f"en-IN → {language}",
-                "model": outgoing.get("model"),
-                "error": None,
-            }
-        else:
+        if not within_budget():
             translation_out = {
                 "applied": False,
                 "direction": f"en-IN → {language}",
-                "model": outgoing.get("model"),
-                "error": outgoing.get("error"),
+                "model": None,
+                "error": {"code": "timeout_budget", "message": "Response budget exceeded; English explanation shown."},
             }
+        else:
+            outgoing = mayura.english_to_language(english_answer, language)
+            if outgoing["translated_text"]:
+                final_answer = outgoing["translated_text"]
+                translation_out = {
+                    "applied": True,
+                    "direction": f"en-IN → {language}",
+                    "model": outgoing.get("model"),
+                    "error": None,
+                }
+            else:
+                translation_out = {
+                    "applied": False,
+                    "direction": f"en-IN → {language}",
+                    "model": outgoing.get("model"),
+                    "error": outgoing.get("error"),
+                }
 
     translation_errors = [e for e in (translation_in["error"], translation_out["error"]) if e]
     return {

@@ -14,6 +14,8 @@ import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input, Select } from '../components/FormFields';
 import { EmptyState, ErrorState, LoadingSpinner } from '../components/Feedback';
+import { KanjoosMascot } from '../components/KanjoosMascot';
+import { PremiumWalletCard } from '../components/PremiumWalletCard';
 
 const txSchema = z.object({
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid positive amount'),
@@ -107,9 +109,12 @@ export function WalletPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">E-Wallet</h1>
-          <p className="mt-1 text-sm text-muted">Your tracked money notebook — starting balance plus recorded income and expenses.</p>
+        <div className="flex items-center gap-3">
+          <KanjoosMascot size="sm" mood="saving" />
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-ink">E-Wallet</h1>
+            <p className="mt-1 text-sm text-muted">Your tracked money notebook — starting balance plus recorded income and expenses.</p>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" size="sm" loading={downloading} leftIcon={<Download className="h-4 w-4" />} onClick={() => void download()}>
@@ -123,11 +128,12 @@ export function WalletPage() {
       {wallet.loading && !wallet.data ? <LoadingSpinner /> : wallet.data && (
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Card className="border-primary/25 bg-primary/10">
-              <p className="text-xs font-medium text-primary-soft">Current tracked balance</p>
-              <p className="mt-2 text-3xl font-bold tabular text-ink">{formatINR(wallet.data.balance)}</p>
-              <p className="mt-1 text-[11px] text-muted">Starting balance + income − expenses</p>
-            </Card>
+            <PremiumWalletCard
+              className="sm:col-span-2 xl:col-span-2"
+              balance={wallet.data.balance}
+              totalIncome={wallet.data.total_income}
+              totalExpenses={wallet.data.total_expenses}
+            />
             <Card>
               <p className="text-xs text-muted">Starting balance</p>
               <p className="mt-2 text-2xl font-bold tabular text-ink">{formatINR(wallet.data.starting_balance)}</p>

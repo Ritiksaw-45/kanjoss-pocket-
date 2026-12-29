@@ -205,6 +205,62 @@ describe('AuthPage (phone-first)', () => {
     });
   });
 
+  it('guides an unregistered phone from login to create account with a fresh OTP', async () => {
+    let verifyCalls = 0;
+    const fetchMock = makeFetchMock({
+      '/api/auth/phone/request-otp': () =>
+        jsonResponse({
+          challenge_ref: 'ch-switch',
+          expires_in: 300,
+          resend_after: 0,
+          delivery: 'mock',
+          mock_provider: true,
+          dev_otp: '654321',
+        }),
+      '/api/auth/phone/verify': () => {
+        verifyCalls += 1;
+        if (verifyCalls === 1) {
+          return jsonResponse({
+            detail: {
+              code: 'phone_not_registered',
+              message: 'No account is linked to this number yet. Switch to Create account to sign up.',
+            },
+          }, 401);
+        }
+        return authResponse();
+      },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAuth();
+
+    await userEvent.type(screen.getByLabelText(/phone number/i), '9876543210');
+    await userEvent.click(screen.getByRole('button', { name: /send otp/i }));
+    expect(await screen.findByTestId('dev-otp-hint')).toHaveTextContent('654321');
+    await userEvent.type(screen.getByLabelText(/6-digit verification code/i), '654321');
+    await userEvent.click(screen.getByRole('button', { name: /verify & continue/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no account is linked to this number/i);
+    const switchButton = screen.getByRole('button', { name: /create account with this number/i });
+    await userEvent.click(switchButton);
+
+    expect(await screen.findByLabelText(/full name/i)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /create account/i })).toHaveAttribute('aria-selected', 'true');
+    const requests = callsTo(fetchMock, '/api/auth/phone/request-otp');
+    expect(requests).toHaveLength(2);
+    expect(JSON.parse(String(requests[1]?.[1]?.body))).toEqual({
+      phone_number: '9876543210',
+      country_code: '+91',
+      purpose: 'register',
+    });
+
+    await userEvent.type(screen.getByLabelText(/full name/i), 'Asha Sharma');
+    await userEvent.click(screen.getByRole('checkbox', { name: /terms of service/i }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /privacy policy/i }));
+    await userEvent.type(screen.getByLabelText(/6-digit verification code/i), '654321');
+    await userEvent.click(screen.getByRole('button', { name: /verify & continue/i }));
+    await waitFor(() => expect(screen.getByText('DASHBOARD HOME')).toBeInTheDocument());
+  });
+
   it('runs the email recovery restricted login and step-up promotion', async () => {
     const fetchMock = makeFetchMock({
       '/api/auth/recovery/start': () =>

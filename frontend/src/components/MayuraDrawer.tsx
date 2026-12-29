@@ -67,7 +67,7 @@ export function MayuraDrawer() {
             </header>
 
             <div className="border-b border-white/[0.06] px-4 py-2">
-              <TranslationBadge translation={chat.translation} />
+              <TranslationBadge translation={chat.translation} generationError={chat.generationError} />
               {chat.conversations.length > 0 && (
                 <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
                   {chat.conversations.slice(0, 8).map((c) => (

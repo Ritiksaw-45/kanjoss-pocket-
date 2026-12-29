@@ -1,4 +1,4 @@
-import { useState, type FormEvent, useEffect } from 'react';
+import { useState, type FormEvent, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
@@ -58,6 +58,7 @@ import { Input, Select } from '../components/FormFields';
 import { SimpleLineChart } from '../components/Charts';
 import { ProgressBar } from '../components/ProgressBar';
 import { Modal } from '../components/Modal';
+import { KanjoosMascot } from '../components/KanjoosMascot';
 
 type Tab =
   | 'dashboard'
@@ -303,20 +304,38 @@ export function InvestLearnPage() {
   const [guidedReply, setGuidedReply] = useState('');
   const [guidedOptions, setGuidedOptions] = useState<GameChatTreeOption[]>([]);
   const [guidedLoading, setGuidedLoading] = useState(false);
+  const [guidedTranslationError, setGuidedTranslationError] = useState<string | null>(null);
+  const skipLanguageReload = useRef(true);
 
-  const loadGuidedNode = async (nodeId: string) => {
+  const loadGuidedNode = async (nodeId: string, language = chatLanguage) => {
     setGuidedLoading(true);
     try {
-      const res = await api.gameChatTree({ node_id: nodeId, target_language: chatLanguage });
+      const res = await api.gameChatTree({ node_id: nodeId, target_language: language });
       setGuidedNode(res.node_id ?? nodeId);
       setGuidedReply(res.translated_reply || res.reply);
       setGuidedOptions(res.options ?? []);
+      const trErr = res.translation_error;
+      setGuidedTranslationError(
+        trErr
+          ? `Translation warning: ${typeof trErr === 'string' ? trErr : (trErr.message || trErr.code || 'Mayura unavailable')} — showing English text.`
+          : null,
+      );
     } catch (err) {
       showToast(errorMessage(err), 'error');
     } finally {
       setGuidedLoading(false);
     }
   };
+
+  // Switching the guided-chat language re-translates the current step and its options.
+  useEffect(() => {
+    if (skipLanguageReload.current) {
+      skipLanguageReload.current = false;
+      return;
+    }
+    if (guidedMode) void loadGuidedNode(guidedNode, chatLanguage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatLanguage]);
 
   const sendChat = async (override?: string) => {
     const text = (override ?? chatInput).trim();
@@ -342,11 +361,14 @@ export function InvestLearnPage() {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">Invest &amp; Learn</h1>
-          <p className="mt-1 text-sm text-muted">
-            Virtual stock market simulation and financial learning. All trades are simulated — no real money, no real orders.
-          </p>
+        <div className="flex items-center gap-3">
+          <KanjoosMascot size="sm" mood="celebrate" />
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-ink">Invest &amp; Learn</h1>
+            <p className="mt-1 text-sm text-muted">
+              Virtual stock market simulation and financial learning. All trades are simulated — no real money, no real orders.
+            </p>
+          </div>
         </div>
         <Button
           variant="outline"
@@ -365,14 +387,14 @@ export function InvestLearnPage() {
       </div>
 
       {/* Tab navigation */}
-      <div className="flex gap-1 overflow-x-auto rounded-xl border border-white/[0.06] bg-surface/70 p-1.5">
+      <div className="flex gap-1 overflow-x-auto rounded-xl border border-[#E3EAF5] bg-white p-1.5">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${
-              tab === id ? 'bg-primary text-background' : 'text-muted hover:bg-white/[0.06] hover:text-ink'
+              tab === id ? 'bg-primary text-white' : 'text-muted hover:bg-[#F3F6FC] hover:text-ink'
             }`}
           >
             <Icon className="h-4 w-4" />
@@ -462,6 +484,7 @@ export function InvestLearnPage() {
           guidedReply={guidedReply}
           guidedOptions={guidedOptions}
           guidedLoading={guidedLoading}
+          guidedTranslationError={guidedTranslationError}
           loadGuidedNode={loadGuidedNode}
         />
       )}
@@ -1642,6 +1665,7 @@ function ChatView({
   guidedReply,
   guidedOptions,
   guidedLoading,
+  guidedTranslationError,
   loadGuidedNode,
 }: {
   chatLanguage: LanguageCode;
@@ -1657,6 +1681,7 @@ function ChatView({
   guidedReply: string;
   guidedOptions: GameChatTreeOption[];
   guidedLoading: boolean;
+  guidedTranslationError: string | null;
   loadGuidedNode: (nodeId: string) => void;
 }) {
   if (guidedMode) {
@@ -1689,6 +1714,9 @@ function ChatView({
           ) : (
             <div className="rounded-xl border border-white/[0.06] bg-surface/50 p-4">
               <p className="text-sm leading-relaxed text-ink">{guidedReply || 'Choose a topic below to begin.'}</p>
+              {guidedTranslationError && (
+                <p role="status" className="mt-2 text-xs text-warning">{guidedTranslationError}</p>
+              )}
             </div>
           )}
           <div className="flex flex-wrap gap-2">

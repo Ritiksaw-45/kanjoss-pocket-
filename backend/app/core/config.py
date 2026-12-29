@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     sarvam_chat_model: str = "sarvam-105b"
     sarvam_translate_wider_languages: bool = False
     sarvam_timeout_seconds: float = 25.0
+    sarvam_max_retries: int = 1
+    sarvam_retry_backoff_seconds: float = 0.35
+    sarvam_total_budget_seconds: float = 60.0
 
     email_provider_key: str = ""
     smtp_host: str = ""
@@ -76,6 +79,10 @@ class Settings(BaseSettings):
 
     live_payment_provider_enabled: bool = False
     live_payment_provider_secret: str = ""
+
+    # Simulated QR sharing: stable per-user token with explicit rotation/revocation.
+    public_app_url: str = "http://localhost:5173"
+    qr_token_ttl_hours: int = 24 * 30
 
     @model_validator(mode="after")
     def validate_secrets(self) -> "Settings":

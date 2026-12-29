@@ -23,6 +23,7 @@ const InvestLearnPage = lazy(() => import('./pages/InvestLearnPage').then((m) =>
 const MayuraPage = lazy(() => import('./pages/MayuraPage').then((m) => ({ default: m.MayuraPage })));
 const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const PublicPayPage = lazy(() => import('./pages/PublicPayPage').then((m) => ({ default: m.PublicPayPage })));
 
 function PageFallback() {
   return <LoadingSpinner label="Loading page…" />;
@@ -41,6 +42,7 @@ function AppRoutes() {
     <Suspense fallback={<PageFallback />}>
       <Routes>
         <Route path="/login" element={!loading && user ? <Navigate to="/dashboard" replace /> : <AuthPage />} />
+        <Route path="/pay/:token" element={<PublicPayPage />} />
         <Route path="/" element={<Navigate to={user ? '/dashboard' : '/login'} replace />} />
         <Route
           element={

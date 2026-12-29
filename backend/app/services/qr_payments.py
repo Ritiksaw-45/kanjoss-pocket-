@@ -12,25 +12,88 @@ import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import qrcode
 from fastapi import HTTPException
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.database.base import q2
 from app.models.entities import (
     PaymentAuditLog, PaymentLedgerEntry, PaymentProfile, PaymentProviderEvent,
-    PaymentQRToken, PaymentRequest, PaymentTransaction, Transaction, User, utcnow,
+    PaymentQRToken, PaymentRequest, PaymentTransaction, Transaction, User,
+    UserPhoneNumber, utcnow,
 )
 
 QR_SCHEME = "kanjoos-pocket-ai://v1/pay?token="
+PUBLIC_PAY_PATH = "/pay/"
 QR_VERSION = "1"
-TOKEN_TTL = timedelta(hours=24)
+DEFAULT_QR_ORIGIN = "http://localhost:5173"
 TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
 SIMULATED_MODE = "simulated"
 SIMULATED_NOTE = "SIMULATED PAYMENT"
 TRANSFER_CATEGORY = "Transfer"
+
+
+def _token_ttl() -> timedelta:
+    hours = get_settings().qr_token_ttl_hours
+    return timedelta(hours=max(1, min(hours, 24 * 365)))
+
+
+def safe_app_origin(value: str | None) -> str | None:
+    """Accept only a bare http(s) origin; never embed credentials, paths or scripts."""
+    if not value:
+        return None
+    raw = value.strip().rstrip("/")
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    if parsed.username or parsed.password or parsed.port and not (1 <= parsed.port <= 65535):
+        return None
+    if parsed.path or parsed.params or parsed.query or parsed.fragment:
+        return None
+    return f"{parsed.scheme}://{parsed.hostname}" + (f":{parsed.port}" if parsed.port else "")
+
+
+def resolve_app_origin(origin: str | None = None) -> str:
+    return (
+        safe_app_origin(origin)
+        or safe_app_origin(get_settings().public_app_url)
+        or DEFAULT_QR_ORIGIN
+    )
+
+
+def extract_qr_token(qr_payload: str) -> str | None:
+    """Accept both a public /pay/{token} link and the legacy app-scheme payload."""
+    raw = (qr_payload or "").strip()
+    if len(raw) > 512:
+        return None
+    if raw.startswith(QR_SCHEME):
+        candidate = raw[len(QR_SCHEME):]
+        return candidate if TOKEN_PATTERN.fullmatch(candidate) else None
+    if "://" in raw:
+        try:
+            parsed = urlparse(raw)
+        except ValueError:
+            return None
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        # Prefer the path segment after /pay/; also accept ?token= links.
+        candidates: list[str] = []
+        path = parsed.path.rstrip("/")
+        marker = PUBLIC_PAY_PATH.rstrip("/")
+        if marker in path:
+            candidates.append(path.split(marker, 1)[1].lstrip("/").split("/", 1)[0])
+        candidates.extend(parse_qs(parsed.query).get("token", []))
+        for candidate in candidates:
+            if TOKEN_PATTERN.fullmatch(candidate):
+                return candidate
+    return None
 
 
 # ---------- identity & privacy helpers ----------
@@ -77,24 +140,40 @@ def find_profile(db: Session, user_id: int) -> PaymentProfile | None:
     return db.scalar(select(PaymentProfile).where(PaymentProfile.user_id == user_id))
 
 
+def active_verified_phone(db: Session, user_id: int) -> str | None:
+    """Return the user's current OTP-verified E.164 phone, if any."""
+    row = db.scalar(
+        select(UserPhoneNumber.phone_e164)
+        .where(
+            UserPhoneNumber.user_id == user_id,
+            UserPhoneNumber.is_active.is_(True),
+            UserPhoneNumber.is_verified.is_(True),
+        )
+        .order_by(UserPhoneNumber.id.desc())
+    )
+    return row
+
+
 def get_or_create_profile(
     db: Session,
     user_id: int,
     initial_balance: Decimal | str = Decimal("0.00"),
     verified_phone: str | None = None,
 ) -> PaymentProfile:
+    phone = verified_phone or active_verified_phone(db, user_id)
     profile = find_profile(db, user_id)
     if profile is None:
         profile = PaymentProfile(
             user_id=user_id,
             virtual_balance=q2(initial_balance),
             is_simulated=True,
-            verified_phone=verified_phone,
+            verified_phone=phone,
         )
         db.add(profile)
         db.flush()
-    elif verified_phone is not None and profile.verified_phone != verified_phone:
-        profile.verified_phone = verified_phone
+    elif phone is not None and profile.verified_phone != phone:
+        # Keeps phone lookup working after phone-first OTP verification or a phone change.
+        profile.verified_phone = phone
         profile.updated_at = utcnow()
         db.flush()
     return profile
@@ -160,17 +239,20 @@ def make_qr_data_url(payload: str) -> str:
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def qr_response(db: Session, user: User, regenerate: bool = False) -> dict[str, Any]:
+def qr_response(
+    db: Session, user: User, regenerate: bool = False, origin: str | None = None
+) -> dict[str, Any]:
     profile = get_or_create_profile(db, user.id)
     now = utcnow()
     token_row = active_qr_token(db, user.id, now)
-    if token_row is None or regenerate:
-        revoke_qr_tokens(db, user.id, commit=False)
+    if regenerate or token_row is None:
+        if regenerate:
+            revoke_qr_tokens(db, user.id, commit=False)
         token_row = PaymentQRToken(
             user_id=user.id,
             token=_new_token(db),
             version=QR_VERSION,
-            expires_at=now + TOKEN_TTL,
+            expires_at=now + _token_ttl(),
             created_at=now,
         )
         db.add(token_row)
@@ -178,12 +260,18 @@ def qr_response(db: Session, user: User, regenerate: bool = False) -> dict[str, 
         _audit(db, user.id, "qr_generate" if regenerate else "qr_auto_create", {"token_id": token_row.id})
     db.commit()
     payload = QR_SCHEME + token_row.token
+    public_path = PUBLIC_PAY_PATH + token_row.token
+    share_url = resolve_app_origin(origin) + public_path
     return {
         "token": token_row.token,
         "version": token_row.version,
         "expires_at": token_row.expires_at,
         "payload": payload,
-        "qr_data_url": make_qr_data_url(payload),
+        "public_path": public_path,
+        "share_url": share_url,
+        # The QR image encodes the public link so any phone camera / WhatsApp opens
+        # the resolution page even when the scanner is logged out.
+        "qr_data_url": make_qr_data_url(share_url),
         "is_simulated": True,
         "profile_balance": str(q2(profile.virtual_balance)),
     }
@@ -209,15 +297,7 @@ def _scan_failure(reason: str, expires_at: datetime | None = None) -> dict[str, 
     return result
 
 
-def scan_qr_payload(db: Session, qr_payload: str) -> dict[str, Any]:
-    """Read-only token validation; a scan never moves virtual or real money."""
-    raw = (qr_payload or "").strip()
-    if not raw.startswith(QR_SCHEME):
-        return _scan_failure("invalid_format")
-    token_value = raw[len(QR_SCHEME):]
-    if not TOKEN_PATTERN.fullmatch(token_value):
-        return _scan_failure("invalid_format")
-
+def _resolve_token(db: Session, token_value: str, viewer_id: int | None = None) -> dict[str, Any]:
     row = db.scalar(select(PaymentQRToken).where(PaymentQRToken.token == token_value))
     if row is None:
         return _scan_failure("unknown_token")
@@ -225,25 +305,55 @@ def scan_qr_payload(db: Session, qr_payload: str) -> dict[str, Any]:
         return _scan_failure("revoked", row.expires_at)
     if row.expires_at <= utcnow():
         return _scan_failure("expired", row.expires_at)
+    if viewer_id is not None and row.user_id == viewer_id:
+        return _scan_failure("self_payment", row.expires_at)
     user = db.get(User, row.user_id)
     if user is None or not user.is_active:
         return _scan_failure("unknown_token")
     return {
         "valid": True,
         "receiver": public_user_info(user, find_profile(db, user.id)),
+        "qr_token_id": row.id,
         "expires_at": row.expires_at,
         "is_simulated": True,
     }
 
 
+def scan_qr_payload(
+    db: Session, qr_payload: str, viewer_id: int | None = None
+) -> dict[str, Any]:
+    """Read-only token validation; a scan never moves virtual or real money."""
+    token_value = extract_qr_token(qr_payload)
+    if token_value is None:
+        return _scan_failure("invalid_format")
+    return _resolve_token(db, token_value, viewer_id=viewer_id)
+
+
+def public_qr_resolution(db: Session, token_value: str) -> dict[str, Any]:
+    """Logged-out resolution of a shareable /pay/{token} link; never exposes sensitive data."""
+    if not TOKEN_PATTERN.fullmatch((token_value or "").strip()):
+        return _scan_failure("invalid_format")
+    return _resolve_token(db, token_value.strip())
+
+
 def lookup_user_by_phone(db: Session, phone_number: str, country_code: str = "+91") -> dict[str, Any]:
-    """Privacy-safe discovery: only numbers explicitly verified on a payment profile resolve."""
+    """Privacy-safe discovery: only OTP-verified numbers resolve, with masked output."""
     normalized = normalize_phone(phone_number, country_code)
     if normalized is None:
         return {"found": False}
     profile = db.scalar(select(PaymentProfile).where(PaymentProfile.verified_phone == normalized))
     if profile is None:
-        return {"found": False}
+        # Phone-first users may not have touched the payment subsystem since verifying.
+        verified = db.scalar(
+            select(UserPhoneNumber.user_id).where(
+                UserPhoneNumber.phone_e164 == normalized,
+                UserPhoneNumber.is_active.is_(True),
+                UserPhoneNumber.is_verified.is_(True),
+            )
+        )
+        if verified is None:
+            return {"found": False}
+        profile = get_or_create_profile(db, verified)
     user = db.get(User, profile.user_id)
     if user is None or not user.is_active:
         return {"found": False}

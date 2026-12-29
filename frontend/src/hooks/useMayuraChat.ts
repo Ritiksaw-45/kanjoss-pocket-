@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, notificationItems } from '../services/api';
-import type { ChatMessage, ChatTranslation, Conversation, LanguageCode, Notification } from '../types';
+import type { ApiError, ChatMessage, ChatTranslation, Conversation, LanguageCode, Notification } from '../types';
 import { errorMessage } from '../utils/money';
 import { useLanguage } from '../contexts/LanguageContext';
 
@@ -12,6 +12,8 @@ export function useMayuraChat() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [translation, setTranslation] = useState<ChatTranslation | null>(null);
+  const [generationSource, setGenerationSource] = useState<string | null>(null);
+  const [generationError, setGenerationError] = useState<ApiError | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   const loadConversations = useCallback(async () => {
@@ -34,6 +36,9 @@ export function useMayuraChat() {
       const detail = await api.getConversation(id);
       setConversationId(detail.id);
       setMessages(detail.messages ?? []);
+      setTranslation(null);
+      setGenerationSource(null);
+      setGenerationError(null);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -45,6 +50,8 @@ export function useMayuraChat() {
     setConversationId(null);
     setMessages([]);
     setTranslation(null);
+    setGenerationSource(null);
+    setGenerationError(null);
     setError(null);
   }, []);
 
@@ -91,12 +98,18 @@ export function useMayuraChat() {
           language: overrideLanguage ?? language,
           conversation_id: conversationId ?? undefined,
         });
+        const answer = (response.assistant_message ?? '').trim();
         setConversationId(response.conversation_id);
         setTranslation(response.translation ?? null);
+        setGenerationSource(response.generation_source ?? null);
+        setGenerationError(response.generation_error ?? null);
         setMessages((prev) => [
           ...prev,
           { role: 'user', content: response.user_message ?? trimmed },
-          { role: 'assistant', content: response.assistant_message ?? '' },
+          {
+            role: 'assistant',
+            content: answer || 'I could not generate a response right now. Please try again.',
+          },
         ]);
         void loadConversations();
         return true;
@@ -117,6 +130,8 @@ export function useMayuraChat() {
     sending,
     error,
     translation,
+    generationSource,
+    generationError,
     loadingHistory,
     setError,
     send,

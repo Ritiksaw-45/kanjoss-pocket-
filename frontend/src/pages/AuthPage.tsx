@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
@@ -11,6 +11,7 @@ import { Button } from '../components/Button';
 import { Input, Select } from '../components/FormFields';
 import { Badge } from '../components/Feedback';
 import { Brand } from '../components/AppLayout';
+import { KanjoosMascot } from '../components/KanjoosMascot';
 import { errorMessage } from '../utils/money';
 import type {
   PhoneOtpChallenge,
@@ -95,6 +96,11 @@ export function AuthPage() {
   } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const nextPath = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const candidate = new URLSearchParams(window.location.search).get('next');
+    return candidate && candidate.startsWith('/') && !candidate.startsWith('//') ? candidate : null;
+  }, []);
 
   const [authView, setAuthView] = useState<'phone' | 'email'>('phone');
   const [phonePurpose, setPhonePurpose] = useState<PhoneOtpPurpose>('login');
@@ -117,6 +123,7 @@ export function AuthPage() {
   const [cooldown, setCooldown] = useState(0);
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [phoneErrorCode, setPhoneErrorCode] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
   const [qrDemoLoading, setQrDemoLoading] = useState<0 | 1 | null>(null);
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -126,7 +133,7 @@ export function AuthPage() {
 
   useEffect(() => {
     if (!authLoading && user && phoneStep !== 'restricted' && sessionScope !== 'recovery_restricted') {
-      navigate('/dashboard', { replace: true });
+      navigate(nextPath ?? '/dashboard', { replace: true });
     }
   }, [authLoading, user, navigate, phoneStep, sessionScope]);
 
@@ -145,6 +152,7 @@ export function AuthPage() {
     setOtpCode('');
     setCooldown(0);
     setServerError(null);
+    setPhoneErrorCode(null);
   };
 
   const onSendOtp = async (e: FormEvent) => {
@@ -156,6 +164,7 @@ export function AuthPage() {
     }
     setPhoneError(null);
     setServerError(null);
+    setPhoneErrorCode(null);
     setPhoneBusy(true);
     try {
       const challenge = await requestPhoneOtp(
@@ -177,6 +186,7 @@ export function AuthPage() {
   const onResendOtp = async () => {
     if (!phoneChallenge || cooldown > 0) return;
     setServerError(null);
+    setPhoneErrorCode(null);
     setPhoneBusy(true);
     try {
       const challenge = await resendPhoneOtp(phoneChallenge.challenge_ref);
@@ -210,6 +220,7 @@ export function AuthPage() {
       }
     }
     setPhoneBusy(true);
+    setPhoneErrorCode(null);
     try {
       await verifyPhoneOtp({
         challenge_ref: phoneChallenge.challenge_ref,
@@ -228,7 +239,36 @@ export function AuthPage() {
         return;
       }
       showToast(phonePurpose === 'register' ? 'Account created. Welcome!' : 'Signed in with your phone.', 'success');
-      navigate('/dashboard', { replace: true });
+      navigate(nextPath ?? '/dashboard', { replace: true });
+    } catch (err) {
+      setServerError(errorMessage(err));
+      setPhoneErrorCode(err instanceof ApiError ? err.code ?? null : null);
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
+
+  /** Switch login/register mode with the same verified phone and a fresh OTP. */
+  const switchPhoneMode = async (purpose: PhoneOtpPurpose) => {
+    if (validatePhone(phoneNumber)) {
+      setPhonePurpose(purpose);
+      resetPhoneFlow();
+      return;
+    }
+    setPhonePurpose(purpose);
+    setServerError(null);
+    setPhoneErrorCode(null);
+    setPhoneBusy(true);
+    try {
+      const challenge = await requestPhoneOtp(
+        normalizePhoneDigits(phoneNumber),
+        countryCode,
+        purpose,
+      );
+      setPhoneChallenge(challenge);
+      setCooldown(challenge.resend_after ?? 0);
+      setOtpCode('');
+      setPhoneStep('otp');
     } catch (err) {
       setServerError(errorMessage(err));
     } finally {
@@ -313,7 +353,7 @@ export function AuthPage() {
         ...(stepUpChallenge?.challenge_ref ? { challenge_ref: stepUpChallenge.challenge_ref } : {}),
       });
       showToast('Full access restored.', 'success');
-      navigate('/dashboard', { replace: true });
+      navigate(nextPath ?? '/dashboard', { replace: true });
     } catch (err) {
       setServerError(errorMessage(err));
     } finally {
@@ -326,7 +366,7 @@ export function AuthPage() {
     try {
       await login(values.email, values.password);
       showToast('Welcome back!', 'success');
-      navigate('/dashboard', { replace: true });
+      navigate(nextPath ?? '/dashboard', { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         const detail = err.detail as { code?: string } | null;
@@ -350,7 +390,7 @@ export function AuthPage() {
       setPendingCredentials(null);
       setMfaCode('');
       showToast('Welcome back!', 'success');
-      navigate('/dashboard', { replace: true });
+      navigate(nextPath ?? '/dashboard', { replace: true });
     } catch (err) {
       setServerError(errorMessage(err));
     }
@@ -361,7 +401,7 @@ export function AuthPage() {
     try {
       await register(values.name, values.email, values.password);
       showToast('Account created. Start tracking your money!', 'success');
-      navigate('/dashboard', { replace: true });
+      navigate(nextPath ?? '/dashboard', { replace: true });
     } catch (err) {
       setServerError(errorMessage(err));
     }
@@ -373,7 +413,7 @@ export function AuthPage() {
     try {
       await demoLogin();
       showToast('Fictional demo account loaded.', 'success');
-      navigate('/dashboard', { replace: true });
+      navigate(nextPath ?? '/dashboard', { replace: true });
     } catch (err) {
       setServerError(errorMessage(err));
     } finally {
@@ -387,7 +427,7 @@ export function AuthPage() {
     try {
       await demoAccountLogin(index);
       showToast('Fictional QR demo account loaded (simulated payments).', 'success');
-      navigate('/dashboard', { replace: true });
+      navigate(nextPath ?? '/dashboard', { replace: true });
     } catch (err) {
       setServerError(errorMessage(err));
     } finally {
@@ -415,6 +455,9 @@ export function AuthPage() {
               one calm notebook — with Mayura, a multilingual AI assistant that explains your money
               in 11 Indian languages.
             </p>
+            <div className="mt-5 hidden lg:block">
+              <KanjoosMascot size="md" mood="happy" message="I help you keep more of what you earn." />
+            </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {[
@@ -467,9 +510,31 @@ export function AuthPage() {
               </div>
 
               {serverError && (
-                <p role="alert" className="mb-4 rounded-xl border border-error/40 bg-error/10 px-3 py-2.5 text-xs text-error">
-                  {serverError}
-                </p>
+                <div className="mb-4 space-y-2">
+                  <p role="alert" className="rounded-xl border border-error/40 bg-error/10 px-3 py-2.5 text-xs text-error">
+                    {serverError}
+                  </p>
+                  {phoneErrorCode === 'phone_not_registered' && (
+                    <button
+                      type="button"
+                      disabled={phoneBusy}
+                      onClick={() => void switchPhoneMode('register')}
+                      className="text-xs font-semibold text-primary hover:underline disabled:opacity-50"
+                    >
+                      Create account with this number
+                    </button>
+                  )}
+                  {phoneErrorCode === 'phone_already_registered' && (
+                    <button
+                      type="button"
+                      disabled={phoneBusy}
+                      onClick={() => void switchPhoneMode('login')}
+                      className="text-xs font-semibold text-primary hover:underline disabled:opacity-50"
+                    >
+                      Log in with this number
+                    </button>
+                  )}
+                </div>
               )}
 
               {phoneStep === 'number' && (
@@ -550,7 +615,7 @@ export function AuthPage() {
                           type="checkbox"
                           checked={acceptTerms}
                           onChange={(e) => setAcceptTerms(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 accent-[#FF8737]"
+                          className="mt-0.5 h-4 w-4 accent-[#5B4CE6]"
                         />
                         <span>I agree to the <span className="font-medium text-ink">Terms of Service</span></span>
                       </label>
@@ -559,7 +624,7 @@ export function AuthPage() {
                           type="checkbox"
                           checked={acceptPrivacy}
                           onChange={(e) => setAcceptPrivacy(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 accent-[#FF8737]"
+                          className="mt-0.5 h-4 w-4 accent-[#5B4CE6]"
                         />
                         <span>I agree to the <span className="font-medium text-ink">Privacy Policy</span></span>
                       </label>

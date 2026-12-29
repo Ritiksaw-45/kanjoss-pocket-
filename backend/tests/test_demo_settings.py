@@ -34,6 +34,23 @@ def test_demo_account_fictional_isolated_and_repeatable_reset(client, register, 
         assert client.get("/api/remaining-money", headers=dh).json()["available_after_commitments"] == "4650.00"
 
 
+def test_demo_reset_survives_lazy_preference_insert(client, demo_headers, monkeypatch):
+    """A concurrent request can recreate preferences mid-reset; reset must be idempotent."""
+    from app.financial.engine import get_preferences
+    from app.services import demo as demo_service
+
+    dh, _ = demo_headers
+    original_clear = demo_service._clear_user_data
+
+    def clear_then_lazy_pref(db, user_id):
+        original_clear(db, user_id)
+        get_preferences(db, user_id)
+
+    monkeypatch.setattr(demo_service, "_clear_user_data", clear_then_lazy_pref)
+    assert client.post("/api/demo/reset", headers=dh).status_code == 200
+    assert client.get("/api/wallet", headers=dh).json()["balance"] == "6150.00"
+
+
 def test_settings_notifications_and_account_deletion(client, user_headers):
     h, user = user_headers
     settings = client.get("/api/settings", headers=h).json()

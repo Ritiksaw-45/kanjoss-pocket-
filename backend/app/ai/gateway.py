@@ -15,7 +15,12 @@ from app.core.config import get_settings
 from app.database.base import q2
 
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-MONEY_PATTERN = re.compile(r"(?:₹|INR|Rs\.?)\s*([\d,]+(?:\.\d{2})?)", re.IGNORECASE)
+MONEY_PATTERN = re.compile(
+    r"(?:₹|INR|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)(?:\s*(?:rupees?|रुपये|रू))?|"
+    r"([\d,]+(?:\.\d{1,2})?)\s*(?:rupees?|रुपये|रू)",
+    re.IGNORECASE,
+)
+NON_MONEY_KEY_PARTS = ("pct", "percent", "utilization", "progress", "score", "grade", "days_left", "count")
 JWT_PATTERN = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
 
 INJECTION_PATTERNS = [
@@ -30,7 +35,7 @@ INJECTION_PATTERNS = [
 FORBIDDEN_OUTPUT_PATTERNS = [
     re.compile(r"<\s*(script|iframe|img|svg|object|embed|a\s+href)\b", re.I),
     re.compile(r"\b(javascript:|onerror\s*=|onload\s*=)\b", re.I),
-    re.compile(r"\b(verified\s+facts\s*:|system\s+prompt|you\s+are\s+mayura\s+ai|api-subscription-key|sarvam_api_key|auth_secret)\b", re.I),
+    re.compile(r"\b(verified\s+facts\s*:|system\s+prompt|api-subscription-key|sarvam_api_key|auth_secret)\b", re.I),
 ]
 
 REFUSAL_MESSAGE = (
@@ -134,14 +139,17 @@ def verified_amounts(*fact_sets: dict[str, Any]) -> set[str]:
     """Collect every numeric money value in the verified facts plus 0.00."""
     amounts = {"0.00"}
 
-    def walk(value: Any) -> None:
+    def walk(value: Any, key: str = "") -> None:
         if isinstance(value, dict):
-            for item in value.values():
-                walk(item)
+            for k, item in value.items():
+                walk(item, str(k))
         elif isinstance(value, (list, tuple)):
             for item in value:
-                walk(item)
+                walk(item, key)
         elif isinstance(value, (str, int, float, Decimal)) and not isinstance(value, bool):
+            # Percentages, scores and counts are not money figures.
+            if any(part in key.lower() for part in NON_MONEY_KEY_PARTS):
+                return
             try:
                 amounts.add(f"{q2(value):.2f}")
             except (InvalidOperation, ValueError):
@@ -169,7 +177,7 @@ def validate_model_output(text: str, allowed_amounts: set[str] | None = None) ->
 
     if allowed_amounts is not None:
         for match in MONEY_PATTERN.finditer(cleaned):
-            raw = match.group(1).replace(",", "")
+            raw = (match.group(1) or match.group(2)).replace(",", "")
             try:
                 amount = f"{q2(raw):.2f}"
             except (InvalidOperation, ValueError):

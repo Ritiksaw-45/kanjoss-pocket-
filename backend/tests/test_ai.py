@@ -58,8 +58,13 @@ def test_mayura_pivot_and_error_mapping(client, user_headers, sarvam_calls, monk
         sarvam_calls["responses"].append(FakeHTTPResponse({"detail": "quota"}, status_code=402))
         assert mayura.translate("नमस्ते", "hi-IN", "en-IN")["error"]["code"] == "insufficient_quota"
 
-        sarvam_calls["responses"].append(FakeHTTPResponse({"detail": "slow"}, status_code=429))
+        before_429 = len(sarvam_calls["calls"])
+        sarvam_calls["responses"].extend([
+            FakeHTTPResponse({"detail": "slow"}, status_code=429),
+            FakeHTTPResponse({"detail": "slow"}, status_code=429),
+        ])
         assert mayura.translate("नमस्ते", "hi-IN", "en-IN")["error"]["code"] == "rate_limit"
+        assert len(sarvam_calls["calls"]) - before_429 == 2  # 429 is retried once, then still rate-limited
 
         sarvam_calls["responses"].extend([
             FakeHTTPResponse({"translated_text": "Hello", "source_language_code": "hi-IN"}),

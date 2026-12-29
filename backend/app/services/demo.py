@@ -112,8 +112,19 @@ def reset_demo_data(db: Session) -> User:
         profile.is_simulated = True
     db.commit()
     db.expire_all()
-    db.add(UserPreference(user_id=user.id, language="en-IN", starting_balance=Decimal("2000.00")))
-    db.add(WalletAccount(user_id=user.id, account_kind="tracked", opening_balance=Decimal("2000.00"), currency="INR"))
+    # Another request can lazily insert preferences/wallet while reset is in flight;
+    # get-or-create instead of blind inserts keeps repeat/concurrent resets deterministic.
+    prefs = db.scalar(select(UserPreference).where(UserPreference.user_id == user.id))
+    if prefs is None:
+        db.add(UserPreference(user_id=user.id, language="en-IN", starting_balance=Decimal("2000.00")))
+    else:
+        prefs.language = "en-IN"
+        prefs.starting_balance = q2(Decimal("2000.00"))
+    wallet = db.scalar(select(WalletAccount).where(WalletAccount.user_id == user.id))
+    if wallet is None:
+        db.add(WalletAccount(user_id=user.id, account_kind="tracked", opening_balance=Decimal("2000.00"), currency="INR"))
+    else:
+        wallet.opening_balance = q2(Decimal("2000.00"))
     db.commit()
     seed_demo_data(db, user)
     return user

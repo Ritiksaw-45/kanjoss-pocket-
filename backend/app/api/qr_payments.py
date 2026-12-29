@@ -20,14 +20,40 @@ from app.services import qr_payments as qr_service
 router = APIRouter(prefix="/api", tags=["qr-payments"])
 
 
+def _request_origin(request: Request, explicit: str | None = None) -> str | None:
+    for candidate in (explicit, request.headers.get("origin"), request.headers.get("referer")):
+        origin = qr_service.safe_app_origin(candidate)
+        if origin:
+            return origin
+    return None
+
+
 @router.get("/payments/qr/me")
-def get_my_qr(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return qr_service.qr_response(db, current_user)
+def get_my_qr(
+    request: Request,
+    origin: str | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return qr_service.qr_response(db, current_user, origin=_request_origin(request, origin))
 
 
 @router.post("/payments/qr/generate", dependencies=[Depends(rate_limit())])
-def generate_qr(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return qr_service.qr_response(db, current_user, regenerate=True)
+def generate_qr(
+    request: Request,
+    origin: str | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return qr_service.qr_response(
+        db, current_user, regenerate=True, origin=_request_origin(request, origin)
+    )
+
+
+@router.get("/payments/qr/resolve/{token}", dependencies=[Depends(rate_limit(30))])
+def resolve_public_qr(token: str, db: Session = Depends(get_db)):
+    """Resolve a shareable /pay/{token} QR link while logged out; read-only, no sensitive data."""
+    return qr_service.public_qr_resolution(db, token)
 
 
 @router.post("/payments/qr/revoke")
@@ -38,7 +64,7 @@ def revoke_qr(current_user: User = Depends(get_current_user), db: Session = Depe
 
 @router.post("/payments/qr/scan")
 def scan_qr(payload: QRScanRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return qr_service.scan_qr_payload(db, payload.qr_payload)
+    return qr_service.scan_qr_payload(db, payload.qr_payload, viewer_id=current_user.id)
 
 
 @router.post("/payments/lookup-user", dependencies=[Depends(rate_limit(20))])
