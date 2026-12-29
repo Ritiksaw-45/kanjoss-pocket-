@@ -149,4 +149,72 @@ describe('InvestLearnPage ported Alchemy curriculum and guided assistant', () =>
     await screen.findByText('What part of candlesticks would you like to explore?');
     expect(screen.getByText('Node: candlesticks')).toBeTruthy();
   });
+
+  it('shows lesson and real delayed stock trend charts on the Learn Alchemy tab', async () => {
+    const fetchMock = makeFetchMock({
+      ...Object.fromEntries(Object.entries(baseData).map(([k, v]) => [k, () => jsonResponse(v)])),
+      '/api/game/lessons': () => jsonResponse({
+        lessons: [{
+          id: 'uptrend', title: 'Uptrend', topic: 'Trends',
+          summary: 'Higher highs and higher lows.', content: 'Prices moved higher over time.',
+          chart_points: [100, 103, 102, 107, 110, 108, 114, 118, 116, 122],
+          caution: 'Past trends do not predict future prices.',
+        }],
+      }),
+      '/api/game/market?symbol=RELIANCE&range=1mo': () => jsonResponse({
+        symbol: 'RELIANCE', name: 'Reliance Industries', currency: 'INR', delayed: true,
+        is_sample: false, data_source: 'Yahoo Finance public historical chart API (delayed)',
+        data_error: null, change_pct: 5.2,
+        explanation: 'Historical daily closing prices. Delayed, for education only.',
+        points: [
+          { date: '2026-12-01', open: 1400, high: 1420, low: 1390, close: 1400, volume: 1000 },
+          { date: '2026-12-02', open: 1420, high: 1460, low: 1410, close: 1450, volume: 1200 },
+          { date: '2026-12-03', open: 1450, high: 1490, low: 1440, close: 1480, volume: 1300 },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = renderPage('/invest-learn?tab=learn');
+    await screen.findByText('Stock trend practice — delayed NSE charts');
+    await screen.findByText('Historical example trend');
+    expect(screen.getByText('DELAYED / HISTORICAL')).toBeTruthy();
+    expect(screen.getByText(/Uptrend \(\+22\.0%\)/)).toBeTruthy();
+    const curves = [...container.querySelectorAll('path.recharts-line-curve')];
+    expect(curves.length).toBeGreaterThanOrEqual(2);
+    expect(curves.every((c) => Boolean(c.getAttribute('d')))).toBe(true);
+  });
+
+  it('shows the illustrative trend chart inside the Alchemy Path curriculum', async () => {
+    const curriculum = {
+      caution: 'Educational only; past patterns never guarantee future prices.',
+      levels: [{
+        level: 1, title: 'Foundations', description: 'Basics', unlocked: true, completed: false,
+        lessons: [{
+          id: 'alchemy-1-stock', title: 'What is a stock?', summary: 'Ownership share.',
+          concept: 'Equity', example: 'Example', caution: 'No guarantees.',
+          takeaways: ['1 share = partial ownership'],
+          chart_points: [100, 102, 101, 105, 108, 106, 112],
+          quiz: {
+            question: 'What does a stock represent?',
+            options: ['Ownership in a company', 'A fixed deposit'],
+            correct_index: 0, explanation: 'A stock represents partial ownership.',
+          },
+          completed: false, score: null,
+        }],
+      }],
+    };
+    const fetchMock = makeFetchMock({
+      ...Object.fromEntries(Object.entries(baseData).map(([k, v]) => [k, () => jsonResponse(v)])),
+      '/api/game/alchemy': () => jsonResponse(curriculum),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = renderPage('/invest-learn?tab=alchemy');
+    await screen.findByText('What does a stock represent?');
+    expect(screen.getByText('1 share = partial ownership')).toBeTruthy();
+    expect(screen.getByText('Historical example trend')).toBeTruthy();
+    const line = container.querySelector('path.recharts-line-curve');
+    expect(line?.getAttribute('d')).toMatch(/^M/);
+  });
 });

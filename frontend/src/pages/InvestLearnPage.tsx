@@ -13,6 +13,7 @@ import {
   GraduationCap,
   History,
   LayoutDashboard,
+  Minus,
   Play,
   Plus,
   RotateCcw,
@@ -59,6 +60,7 @@ import { SimpleLineChart } from '../components/Charts';
 import { ProgressBar } from '../components/ProgressBar';
 import { Modal } from '../components/Modal';
 import { KanjoosMascot } from '../components/KanjoosMascot';
+import { LessonTrendChart, normalizeTrendPoints, trendDirection } from '../components/LessonTrendChart';
 
 type Tab =
   | 'dashboard'
@@ -87,6 +89,23 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof BarChart3 }> = [
 
 const RANGES = ['1mo', '3mo', '6mo', '1y', '2y'] as const;
 type RangeKey = (typeof RANGES)[number];
+
+const RANGE_LABELS: Record<RangeKey, string> = {
+  '1mo': '1 month',
+  '3mo': '3 months',
+  '6mo': '6 months',
+  '1y': '1 year',
+  '2y': '2 years',
+};
+
+const FALLBACK_STOCKS: Array<{ symbol: string; name: string }> = [
+  { symbol: 'RELIANCE', name: 'Reliance Industries' },
+  { symbol: 'TCS', name: 'Tata Consultancy Services' },
+  { symbol: 'HDFCBANK', name: 'HDFC Bank' },
+  { symbol: 'INFY', name: 'Infosys' },
+  { symbol: 'NIFTY', name: 'NIFTY 50 Index' },
+  { symbol: 'SENSEX', name: 'BSE SENSEX Index' },
+];
 
 const tradeSchema = z.object({
   symbol: z.string().min(1, 'Choose a symbol'),
@@ -463,7 +482,18 @@ export function InvestLearnPage() {
         </Card>
       )}
       {tab === 'history' && <TradeHistoryView tradesState={tradesState} />}
-      {tab === 'learn' && <LearnAlchemy lessonsState={lessonsState} />}
+      {tab === 'learn' && (
+        <LearnAlchemy
+          lessonsState={lessonsState}
+          marketDataState={marketDataState}
+          selectedSymbol={selectedSymbol}
+          setSelectedSymbol={setSelectedSymbol}
+          selectedRange={selectedRange}
+          setSelectedRange={setSelectedRange}
+          symbols={symbolsState.data ?? []}
+          onExplore={() => setTab('explore')}
+        />
+      )}
       {tab === 'alchemy' && <AlchemyCurriculumView />}
       {tab === 'quizzes' && <QuizzesView />}
       {tab === 'chat' && (
@@ -1321,10 +1351,41 @@ function TradeHistoryView({ tradesState }: { tradesState: AsyncState<GameTrade[]
 
 /* ========================= Learn Alchemy ========================= */
 
-function LearnAlchemy({ lessonsState }: { lessonsState: AsyncState<{ lessons: Lesson[] }> }) {
+function LearnAlchemy({
+  lessonsState,
+  marketDataState,
+  selectedSymbol,
+  setSelectedSymbol,
+  selectedRange,
+  setSelectedRange,
+  symbols,
+  onExplore,
+}: {
+  lessonsState: AsyncState<{ lessons: Lesson[] }>;
+  marketDataState: AsyncState<MarketData>;
+  selectedSymbol: string;
+  setSelectedSymbol: (symbol: string) => void;
+  selectedRange: RangeKey;
+  setSelectedRange: (range: RangeKey) => void;
+  symbols: MarketSearchResult[];
+  onExplore: () => void;
+}) {
   const lessons = lessonsState.data?.lessons ?? [];
   const [selected, setSelected] = useState<number | string | null>(lessons[0]?.id ?? null);
   const active = lessons.find((l) => l.id === selected) ?? lessons[0];
+
+  const stockList: Array<{ symbol: string; name: string }> = symbols.length > 0 ? symbols : FALLBACK_STOCKS;
+  const symbolOptions = stockList.map((s) => ({
+    value: s.symbol,
+    label: `${s.symbol} — ${s.name}`,
+  }));
+  if (!symbolOptions.some((o) => o.value === selectedSymbol)) {
+    symbolOptions.unshift({ value: selectedSymbol, label: selectedSymbol });
+  }
+
+  const marketPoints = normalizeTrendPoints(marketDataState.data?.points);
+  const marketTrend = marketPoints.length >= 2 ? trendDirection(marketPoints.map((p) => p.value)) : null;
+  const SignIcon = marketTrend?.tone === 'success' ? TrendingUp : marketTrend?.tone === 'error' ? TrendingDown : Minus;
 
   return (
     <div className="space-y-5">
@@ -1342,17 +1403,17 @@ function LearnAlchemy({ lessonsState }: { lessonsState: AsyncState<{ lessons: Le
       ) : (
         <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
           <Card title={`Lessons (${lessons.length})`} padded={false}>
-            <ul className="divide-y divide-white/[0.06]">
+            <ul className="divide-y divide-[#CFE4EC]">
               {lessons.map((lesson, i) => (
                 <li key={lesson.id}>
                   <button
                     type="button"
                     onClick={() => setSelected(lesson.id)}
                     className={`w-full px-5 py-3.5 text-left transition ${
-                      active?.id === lesson.id ? 'bg-primary/10 text-primary-soft' : 'text-muted hover:bg-white/[0.04] hover:text-ink'
+                      active?.id === lesson.id ? 'bg-primary/10 text-primary-soft' : 'text-muted hover:bg-[#EAF5F8] hover:text-ink'
                     }`}
                   >
-                    <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">Level {i + 1}</span>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">Topic {i + 1}</span>
                     <span className="mt-0.5 block text-sm font-semibold text-ink">{lesson.title}</span>
                   </button>
                 </li>
@@ -1364,15 +1425,9 @@ function LearnAlchemy({ lessonsState }: { lessonsState: AsyncState<{ lessons: Le
             <Card title={active.title} subtitle={`Topic: ${active.topic}`} icon={<BookOpen className="h-5 w-5" />}>
               <p className="text-sm font-medium text-ink">{active.summary}</p>
               <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-muted">{active.content}</p>
-              {active.chart_points.length > 0 && (
-                <div className="mt-5 rounded-xl border border-white/[0.06] bg-surface/40 p-3">
-                  <p className="mb-2 text-[11px] font-medium text-muted">Historical example chart</p>
-                  <SimpleLineChart
-                    data={active.chart_points.map((pt) => ({ date: pt.date, value: Number(pt.close) }))}
-                    label="Historical close"
-                    money
-                    height={220}
-                  />
+              {normalizeTrendPoints(active.chart_points).length >= 2 && (
+                <div className="mt-5 rounded-xl border border-[#CFE4EC] bg-surface/50 p-3">
+                  <LessonTrendChart points={active.chart_points} label="Illustrative close" height={220} />
                 </div>
               )}
               <div className="mt-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs leading-relaxed text-warning">
@@ -1382,6 +1437,72 @@ function LearnAlchemy({ lessonsState }: { lessonsState: AsyncState<{ lessons: Le
           )}
         </div>
       )}
+
+      <Card
+        title="Stock trend practice — delayed NSE charts"
+        subtitle="See how these trend concepts appear in real historical stock and index charts"
+        icon={<TrendingUp className="h-5 w-5" />}
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-[190px] flex-1">
+            <Select
+              label="Stock / index"
+              value={selectedSymbol}
+              onChange={(e) => setSelectedSymbol(e.target.value)}
+              options={symbolOptions}
+            />
+          </div>
+          <div className="min-w-[130px]">
+            <Select
+              label="Period"
+              value={selectedRange}
+              onChange={(e) => setSelectedRange(e.target.value as RangeKey)}
+              options={RANGES.map((r) => ({ value: r, label: RANGE_LABELS[r] }))}
+            />
+          </div>
+          <Badge tone="primary">DELAYED / HISTORICAL</Badge>
+          {marketTrend && (
+            <Badge tone={marketTrend.tone}>
+              <SignIcon className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />
+              {marketTrend.label} ({marketTrend.changePct > 0 ? '+' : ''}{marketTrend.changePct.toFixed(1)}%)
+            </Badge>
+          )}
+          <Button variant="outline" size="sm" onClick={onExplore}>
+            Open in Explore Stocks
+          </Button>
+        </div>
+
+        {marketDataState.loading && !marketDataState.data ? (
+          <LoadingSpinner label="Loading historical stock trend…" />
+        ) : marketDataState.error ? (
+          <ErrorState message={marketDataState.error} onRetry={marketDataState.reload} />
+        ) : marketDataState.data ? (
+          <div className="mt-4 space-y-3">
+            {marketPoints.length >= 2 ? (
+              <div className="rounded-xl border border-[#CFE4EC] bg-surface/50 p-3">
+                <SimpleLineChart
+                  data={marketPoints}
+                  label={`${selectedSymbol} close (₹)`}
+                  height={260}
+                  money
+                  color={marketTrend?.color ?? '#0891B2'}
+                  referenceLine={marketPoints[0].value}
+                />
+              </div>
+            ) : (
+              <EmptyState title="No price history for this selection" />
+            )}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+              <strong className="text-ink">{marketDataState.data.name}</strong>
+              <span>· Source: {marketDataState.data.data_source}</span>
+              {marketDataState.data.is_sample && <Badge tone="warning">SAMPLE EDUCATIONAL DATA — not real prices</Badge>}
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted">
+              {marketDataState.data.explanation} Past trends do not guarantee future prices.
+            </p>
+          </div>
+        ) : null}
+      </Card>
     </div>
   );
 }
@@ -1483,6 +1604,16 @@ function AlchemyCurriculumView() {
           <p className="text-sm leading-relaxed text-ink">{activeLesson.summary}</p>
           {activeLesson.example && (
             <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-muted">{activeLesson.example}</p>
+          )}
+          {activeLesson.takeaways && activeLesson.takeaways.length > 0 && (
+            <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-relaxed text-muted">
+              {activeLesson.takeaways.map((point) => <li key={point}>{point}</li>)}
+            </ul>
+          )}
+          {normalizeTrendPoints(activeLesson.chart_points).length >= 2 && (
+            <div className="mt-4 rounded-xl border border-[#CFE4EC] bg-surface/50 p-3">
+              <LessonTrendChart points={activeLesson.chart_points} label="Illustrative close" height={210} />
+            </div>
           )}
           {activeLesson.caution && (
             <div className="mt-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-2.5 text-xs text-warning">

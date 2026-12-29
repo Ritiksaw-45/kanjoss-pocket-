@@ -158,7 +158,7 @@ export function SimpleLineChart({
   money = false,
   referenceLine,
 }: {
-  data: Array<Record<string, unknown>>;
+  data: Array<object>;
   dataKey?: string;
   xKey?: string;
   height?: number;

@@ -9,7 +9,8 @@ No existing features, accounts, transactions, wallets, or migrations were discar
 ## 1. Scratch-vs-main decision and feature preservation ✅
 - Compared the detached `scratch` implementation against `main` and kept `main` as the base: stronger phone-first auth (OTP bound to target phone/device/purpose, `jti`/scope/revocation enforcement, HttpOnly cookie sessions instead of localStorage bearer tokens, no duplicate Alembic head).
 - Ported only scratch's additive Invest & Learn content/services: `app/services/alchemy_content.py`, `app/services/game_chatbot.py`, `app/ai/ai_security.py`, `app/services/market_data.py` (20 NSE/BSE symbols), learning/game entities and endpoints, migration `d0e1f2a3b4c5` with PostgreSQL RLS, plus frontend `InvestLearnPage.tsx` and supporting API/types.
-- **Evidence:** `docs/PHONE_AUTH_CONTRACT.md`, `backend/tests/test_invest_learn_port.py` (7 tests), `frontend/src/pages/InvestLearnPage.test.tsx` (2 tests).
+- **Stock trends in Learn Alchemy:** fixed the lesson trend chart (backend sends numeric `chart_points`, which the UI previously mapped as `{date, close}` → `NaN` and drew no line). Added `frontend/src/components/LessonTrendChart.tsx` to normalize numeric and `{date, close}` series, label periods, and show an Uptrend / Downtrend / Sideways badge with percentage change. Both **Learn Alchemy** and **Alchemy Path** now render visible illustrative trend lines plus lesson takeaways; Learn Alchemy also includes a **Stock trend practice** panel with real delayed/historical NSE stock & index charts (`/api/game/market`), symbol/period selectors, `DELAYED / HISTORICAL` and sample-data labels, and a link to Explore Stocks.
+- **Evidence:** `docs/PHONE_AUTH_CONTRACT.md`, `backend/tests/test_invest_learn_port.py` (7 tests), `frontend/src/pages/InvestLearnPage.test.tsx` (4 tests), `frontend/src/components/LessonTrendChart.test.tsx` (4 tests).
 
 ## 2. Phone-first authentication and account security ✅ / ⚠️
 - Phone OTP is the default login/registration path; immutable `users.public_id` (UUID), never phone/email as primary keys. Changing a phone preserves wallet, history, QR identity and sessions. No email/password in the primary flow (legacy email/password kept as secondary recovery path only).
@@ -74,7 +75,7 @@ No existing features, accounts, transactions, wallets, or migrations were discar
 | Check | Result |
 |---|---|
 | `backend: python -m pytest -q` | **85 passed**, 0 failed |
-| `frontend: npm test -- --run` | **15 files / 58 tests passed**, 0 failed |
+| `frontend: npm test -- --run` | **16 files / 64 tests passed**, 0 failed |
 | `frontend: npm run build` (`tsc --noEmit && vite build`) | 0 TypeScript errors, build succeeded; `frontend_dist/` rebuilt from fresh `dist/` |
 | `backend: python -m alembic heads` | Single head `d0e1f2a3b4c5`; clean `upgrade head` → `downgrade -1` → `upgrade head` on temp SQLite DB |
 | `verify_game_live.py` | **22/22 passed** (live Sarvam chat `sarvam_chat`, Mayura `mayura:v1`, Prism, quotes, trades) |

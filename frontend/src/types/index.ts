@@ -645,7 +645,7 @@ export interface Lesson {
   topic: string;
   summary: string;
   content: string;
-  chart_points: Array<{ date: string; close: Money | number }>;
+  chart_points: Array<number | { date: string; close: Money | number }>;
   caution: string;
 }
 
@@ -1073,6 +1073,8 @@ export interface AlchemyLesson {
   summary: string;
   concept: string;
   example?: string;
+  takeaways?: string[];
+  chart_points?: Array<number | { date: string; close: Money | number }>;
   caution?: string;
   quiz: AlchemyQuiz;
   completed?: boolean;

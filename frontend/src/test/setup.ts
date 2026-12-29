@@ -46,6 +46,15 @@ if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = vi.fn();
 }
 
+// jsdom has no layout engine; give Recharts ResponsiveContainer a positive size.
+Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+  configurable: true,
+  value: () => ({
+    width: 640, height: 240, top: 0, left: 0, bottom: 240, right: 640, x: 0, y: 0,
+    toJSON: () => ({}),
+  }),
+});
+
 afterEach(() => {
   cleanup();
   storage.clear();
