@@ -240,7 +240,7 @@ export function SettingsPage() {
                       checked={prefs[key]}
                       onChange={() => void togglePref(key)}
                       aria-label={label}
-                      className="h-4 w-4 accent-[#5B4CE6]"
+                      className="h-4 w-4 accent-[#0E7490]"
                     />
                   </label>
                 ))}

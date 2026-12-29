@@ -24,22 +24,22 @@ export const CATEGORIES = [
 ] as const;
 
 export const CHART_COLORS: Record<string, string> = {
-  Food: '#5B4CE6',
-  Travel: '#2563EB',
-  Education: '#12996B',
-  Shopping: '#D4880A',
-  Entertainment: '#EC4899',
-  Other: '#7C8DB0',
+  Food: '#0891B2',
+  Travel: '#0284C7',
+  Education: '#0D9488',
+  Shopping: '#D97706',
+  Entertainment: '#06B6D4',
+  Other: '#5A8295',
 };
 
 export const CHART_PALETTE = [
-  '#5B4CE6',
-  '#2563EB',
-  '#12996B',
-  '#D4880A',
-  '#EC4899',
-  '#7C8DB0',
-  '#8B3DFF',
+  '#0891B2',
+  '#0284C7',
+  '#0D9488',
+  '#D97706',
+  '#06B6D4',
+  '#5A8295',
+  '#0F4C81',
 ];
 
 export const SUGGESTED_QUESTIONS = [

@@ -19,7 +19,7 @@ export function ProgressBar({
 }: ProgressBarProps) {
   const clamped = Math.min(100, Math.max(0, Number.isFinite(value) ? value : 0));
   const barColor =
-    color ?? (clamped >= 90 ? '#D94A5E' : clamped >= 75 ? '#D4880A' : '#5B4CE6');
+    color ?? (clamped >= 90 ? '#E11D48' : clamped >= 75 ? '#D97706' : '#0891B2');
 
   return (
     <div className="w-full">

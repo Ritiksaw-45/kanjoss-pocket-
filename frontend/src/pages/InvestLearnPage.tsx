@@ -387,14 +387,14 @@ export function InvestLearnPage() {
       </div>
 
       {/* Tab navigation */}
-      <div className="flex gap-1 overflow-x-auto rounded-xl border border-[#E3EAF5] bg-white p-1.5">
+      <div className="flex gap-1 overflow-x-auto rounded-xl border border-[#CFE4EC] bg-white p-1.5">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${
-              tab === id ? 'bg-primary text-white' : 'text-muted hover:bg-[#F3F6FC] hover:text-ink'
+              tab === id ? 'bg-primary text-white' : 'text-muted hover:bg-[#EAF5F8] hover:text-ink'
             }`}
           >
             <Icon className="h-4 w-4" />

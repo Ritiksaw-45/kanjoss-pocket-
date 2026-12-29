@@ -48,7 +48,7 @@ No existing features, accounts, transactions, wallets, or migrations were discar
 - **Evidence:** `frontend/src/pages/ReportsPage.tsx`, `frontend/src/pages/ReportsPage.test.tsx`, `frontend/src/components/Charts.tsx`, `full_flow_smoke_v2.mjs` (ML endpoints exercised), `backend/tests/`.
 
 ## 8. Light fintech design across all pages (Parts 4–6) ✅
-- Light tokens in `tailwind.config.js` and `index.css`: `#F3F6FB` soft light-grey/pale-blue background, `#FFFFFF` rounded cards, `#14244A` deep-navy ink, `#5B4CE6`/`#7B5CFA` purple-to-blue `gradient-brand`, `.wallet-card` navy→purple gradient, light shadows/tooltips, light theme-color and PWA manifest, global light adaptation for legacy translucent dark utilities.
+- Cool ocean/teal light tokens in `tailwind.config.js` and `index.css`: `#EDF6F9` glacier background, `#FFFFFF` rounded cards, `#0B2538` deep-ocean ink, `#0E7490`/`#06B6D4` cyan-teal `gradient-brand`, `.wallet-card` deep-navy→ocean-teal gradient, cool chart/accent palette, light shadows/tooltips, matching theme-color and PWA manifest, global light adaptation for legacy translucent dark utilities.
 - Premium wallet card (`PremiumWalletCard.tsx`) integrated into Dashboard and Wallet using real balance/income/expense figures and `SIMULATED` label; no hardcoded balances.
 - **Evidence:** `frontend/tailwind.config.js`, `frontend/src/index.css`, `frontend/index.html`, `frontend/public/manifest.webmanifest`, `frontend/src/components/Card.tsx`, `frontend/src/components/PremiumWalletCard.tsx`, `frontend/src/components/KanjoosMascot.test.tsx`.
 
@@ -57,11 +57,11 @@ No existing features, accounts, transactions, wallets, or migrations were discar
 - **Evidence:** `frontend/src/components/AppLayout.tsx`, `frontend/src/components/AppLayout.test.tsx` (4 tests: drawer/Escape, history controls + bottom nav, desktop dropdowns + signed-out profile, authenticated profile + logout).
 
 ## 10. Animated original Kanjoos mascot (Part 6) ✅
-- Lightweight original SVG (`KanjoosMascot.tsx`) with blinking, bouncing, spinning coin and contextual moods (`happy`, `saving`, `thinking`, `alert`, `celebrate`), reduced-motion support, no external assets, no API keys. Consistent in Brand and on Dashboard, Reports, Scan & Pay, My QR, Invest & Learn, Mayura and Auth headers.
+- Volumetric 3D-style original SVG mascot (`KanjoosMascot.tsx`): clay-render radial shading, specular highlights, extruded ears/feet/coin thickness, soft pulsing contact shadow, CSS perspective 3D turn (`kanjoos-3d-turn`), blinking eyes and floating 3D rupee coin, with contextual moods (`happy`, `saving`, `thinking`, `alert`, `celebrate`), reduced-motion support, no external assets, no API keys. Consistent in Brand and on Dashboard, Reports, Scan & Pay, My QR, Invest & Learn, Mayura and Auth headers.
 - **Evidence:** `frontend/src/components/KanjoosMascot.tsx`, `frontend/src/index.css` keyframes + `@media (prefers-reduced-motion: reduce)`, `frontend/src/components/KanjoosMascot.test.tsx` (3 tests).
 
 ## 11. Responsive layout verification (Parts 7–8) ✅
-- Browser-driven audit (headless Chrome via Playwright) across **105 combinations**: 15 major routes (`/dashboard`, `/wallet`, `/transactions`, `/payments`, `/scan-pay`, `/my-qr`, `/payment-history`, `/receive-money`, `/pocket-strength`, `/savings-goals`, `/invest-learn`, `/mayura`, `/reports`, `/settings`, `/login`) × 7 widths (360, 375, 390, 430, 768, 1024, 1440px): **0 horizontal overflow, 0 header/content overlap**, uniform light `rgb(243, 246, 251)` body background. Wide tab strips/filter rows scroll inside their own `overflow-x-auto` containers.
+- Browser-driven audit (headless Chrome via Playwright) across **105 combinations**: 15 major routes (`/dashboard`, `/wallet`, `/transactions`, `/payments`, `/scan-pay`, `/my-qr`, `/payment-history`, `/receive-money`, `/pocket-strength`, `/savings-goals`, `/invest-learn`, `/mayura`, `/reports`, `/settings`, `/login`) × 7 widths (360, 375, 390, 430, 768, 1024, 1440px): **0 horizontal overflow, 0 header/content overlap**, uniform cool light `rgb(237, 246, 249)` body background. Wide tab strips/filter rows scroll inside their own `overflow-x-auto` containers.
 - **Evidence:** `frontend/src/index.css` (`overflow-x: clip`, responsive utilities), `Card.tsx`, `AppLayout.tsx`; audit script `AppData/Local/Temp/opencode/responsive_audit.py`.
 
 ## 12. Scope integrity, data honesty and security guardrails (Part 9) ✅

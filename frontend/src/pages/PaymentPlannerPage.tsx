@@ -342,7 +342,7 @@ export function PaymentPlannerPage() {
               type="checkbox"
               checked={createTransaction}
               onChange={(e) => setCreateTransaction(e.target.checked)}
-              className="mt-0.5 accent-[#5B4CE6]"
+              className="mt-0.5 accent-[#0E7490]"
             />
             <span>
               <span className="block text-xs font-semibold text-ink">Create a linked expense transaction</span>

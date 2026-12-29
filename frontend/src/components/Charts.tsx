@@ -20,9 +20,9 @@ import {
 import { CHART_PALETTE, colorForCategory } from '../utils/constants';
 import { formatINR } from '../utils/money';
 
-const AXIS = { fill: '#5D6C89', fontSize: 11 };
-const GRID = '#DCE5F3';
-const TOOLTIP_STYLE = { background: '#FFFFFF', border: '1px solid #DDE5F2', borderRadius: 10, color: '#14244A' };
+const AXIS = { fill: '#4C6D80', fontSize: 11 };
+const GRID = '#CFE4EC';
+const TOOLTIP_STYLE = { background: '#FFFFFF', border: '1px solid #CFE4EC', borderRadius: 10, color: '#0B2538' };
 
 export interface DonutDatum {
   name: string;
@@ -139,9 +139,9 @@ export function MonthlyBarChart({
             formatter={(value: number | string, name: string) => [formatINR(Number(value)), name]}
             contentStyle={TOOLTIP_STYLE}
           />
-          <Legend wrapperStyle={{ fontSize: 12, color: '#5D6C89' }} />
-          <Bar dataKey="Income" fill="#12996B" radius={[5, 5, 0, 0]} maxBarSize={24} />
-          <Bar dataKey="Expenses" fill="#5B4CE6" radius={[5, 5, 0, 0]} maxBarSize={24} />
+          <Legend wrapperStyle={{ fontSize: 12, color: '#4C6D80' }} />
+          <Bar dataKey="Income" fill="#0D9488" radius={[5, 5, 0, 0]} maxBarSize={24} />
+          <Bar dataKey="Expenses" fill="#0891B2" radius={[5, 5, 0, 0]} maxBarSize={24} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -153,7 +153,7 @@ export function SimpleLineChart({
   dataKey = 'value',
   xKey = 'date',
   height = 230,
-  color = '#5B4CE6',
+  color = '#0891B2',
   label = 'Value',
   money = false,
   referenceLine,
@@ -197,7 +197,7 @@ export function SimpleLineChart({
             contentStyle={TOOLTIP_STYLE}
           />
           {referenceLine !== undefined && (
-            <ReferenceLine y={referenceLine} stroke="#5D6C89" strokeDasharray="4 4" />
+            <ReferenceLine y={referenceLine} stroke="#4C6D80" strokeDasharray="4 4" />
           )}
           <Line
             type="monotone"
@@ -235,9 +235,9 @@ export function OHLCChart({
             formatter={(value: number | string, name: string) => [formatINR(Number(value)), name]}
           />
           <Legend wrapperStyle={{ fontSize: 12 }} />
-          <Line type="monotone" dataKey="high" name="High" stroke="#12996B" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-          <Line type="monotone" dataKey="low" name="Low" stroke="#D94A5E" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-          <Line type="monotone" dataKey="close" name="Close" stroke="#5B4CE6" strokeWidth={2.5} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="high" name="High" stroke="#0D9488" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="low" name="Low" stroke="#E11D48" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="close" name="Close" stroke="#0891B2" strokeWidth={2.5} dot={false} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -274,11 +274,11 @@ export function TrendScatterChart({
             }
             contentStyle={TOOLTIP_STYLE}
           />
-          <Scatter name="Spent" data={data} fill="#7B5CFA" />
+          <Scatter name="Spent" data={data} fill="#06B6D4" />
           {line.length === 2 && (
             <ReferenceLine
               segment={[{ x: line[0].x, y: line[0].y }, { x: line[1].x, y: line[1].y }]}
-              stroke="#5B4CE6"
+              stroke="#0891B2"
               strokeWidth={2.5}
               ifOverflow="extendDomain"
             />

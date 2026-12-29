@@ -627,7 +627,7 @@ export function AuthPage() {
                           type="checkbox"
                           checked={acceptTerms}
                           onChange={(e) => setAcceptTerms(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 accent-[#5B4CE6]"
+                          className="mt-0.5 h-4 w-4 accent-[#0E7490]"
                         />
                         <span>I agree to the <span className="font-medium text-ink">Terms of Service</span></span>
                       </label>
@@ -636,7 +636,7 @@ export function AuthPage() {
                           type="checkbox"
                           checked={acceptPrivacy}
                           onChange={(e) => setAcceptPrivacy(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 accent-[#5B4CE6]"
+                          className="mt-0.5 h-4 w-4 accent-[#0E7490]"
                         />
                         <span>I agree to the <span className="font-medium text-ink">Privacy Policy</span></span>
                       </label>

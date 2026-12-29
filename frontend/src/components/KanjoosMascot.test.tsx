@@ -4,9 +4,13 @@ import { KanjoosMascot } from './KanjoosMascot';
 import { PremiumWalletCard } from './PremiumWalletCard';
 
 describe('KanjoosMascot and PremiumWalletCard', () => {
-  it('renders an original animated SVG mascot with contextual message', () => {
-    render(<KanjoosMascot mood="saving" size="md" message="Nice saving!" />);
+  it('renders a volumetric animated 3D-style mascot with contextual message', () => {
+    const { container } = render(<KanjoosMascot mood="saving" size="md" message="Nice saving!" />);
     const svg = screen.getByRole('img', { name: /kanjoos mascot: nice saving!/i });
+    expect(container.querySelector('.kanjoos-3d-stage')).toBeTruthy();
+    expect(svg).toHaveClass('kanjoos-3d-figure');
+    expect(svg.querySelectorAll('radialGradient').length).toBeGreaterThanOrEqual(5);
+    expect(svg.querySelector('.kanjoos-shadow')).toBeTruthy();
     expect(svg.querySelector('.kanjoos-bob')).toBeTruthy();
     expect(svg.querySelector('.kanjoos-blink')).toBeTruthy();
     expect(svg.querySelector('.kanjoos-coin')).toBeTruthy();
